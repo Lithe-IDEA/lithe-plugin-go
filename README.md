@@ -34,17 +34,18 @@ gopls、go 和 dlv 仍然用你电脑上的。
 > Store 按 `requires` 挡不住它，但它不认识 `settingRegions`，安装或更新到 1.3.0 会失败，需要先把桌面端更新到 0.8.7 或更新版本。
 > 1.3.1 让这两个预览按设置窗口的实际宽度重新排版，窗口宽度变化后跟着重排；这要靠告诉插件视图宽度的桌面端
 > （[1lck/Lithe-IDEA#2191](https://github.com/1lck/Lithe-IDEA/pull/2191)，固定了
-> [Lithe-core-rust#109](https://github.com/Lithe-IDEA/Lithe-core-rust/pull/109) 的 Core），还没有桌面端版本包含它。
+> [Lithe-core-rust#109](https://github.com/Lithe-IDEA/Lithe-core-rust/pull/109) 的 Core），桌面端 0.8.9 起包含它。
 > 桌面端 0.8.7、0.8.8 不发送宽度，1.3.1 在上面按最小设置窗口排版，和 1.3.0 相同，所以 1.3.1 作为正式版本发布。
 > 1.3.2 新增 **Delve executable** 设置，允许选择与项目 Go 版本兼容的本机 Delve 可执行文件，需要支持
 > `debugAdapters[].launch.executableSetting` 的桌面端 0.8.20 或更新版本（[1lck/Lithe-IDEA#2464](https://github.com/1lck/Lithe-IDEA/pull/2464)，
 > 固定了 [Lithe-core-rust#207](https://github.com/Lithe-IDEA/Lithe-core-rust/pull/207) 的 Core）。
 > 1.3.2 作为正式版本发布并收录到 Lithe Store；较早的桌面端不认识该字段，会拒绝安装 1.3.2 并继续使用 1.3.1。
-> 1.4.0（实验）把工作区里嵌套 Go 模块的目录标成源代码目录，要靠支持插件目录标记的桌面端
-> （[1lck/Lithe-IDEA#2480](https://github.com/1lck/Lithe-IDEA/pull/2480)，固定了
-> [Lithe-core-rust#215](https://github.com/Lithe-IDEA/Lithe-core-rust/pull/215) 的 Core），还没有桌面端版本包含它。
-> 较早的桌面端不认识新增的 `workspace.directoryMarks` 权限，会拒绝安装 1.4.0，所以 1.4.0 作为预发布版本发布，不进 Lithe Store。
-> 本分支的模块检测还需要桌面端包含 [Core #218](https://github.com/Lithe-IDEA/Lithe-core-rust/pull/218)。旧宿主会拒绝含 `detection.ignoredPaths` 的清单。正式插件包应等兼容的桌面版发布后再发。
+> 1.4.0（实验）把工作区里嵌套 Go 模块的目录标成源代码目录，并在识别模块时默认跳过 `testdata/`、`vendor/` 和 `_*/`。
+> 它需要桌面端 0.8.21 或更新版本：目录标记来自 [1lck/Lithe-IDEA#2480](https://github.com/1lck/Lithe-IDEA/pull/2480)
+> （固定了 [Lithe-core-rust#215](https://github.com/Lithe-IDEA/Lithe-core-rust/pull/215) 的 Core），默认忽略规则用的是
+> [Lithe-core-rust#218](https://github.com/Lithe-IDEA/Lithe-core-rust/pull/218) 的 `detection.ignoredPaths`。
+> 较早的桌面端不认识新增的 `workspace.directoryMarks` 权限和 `detection.ignoredPaths`，会拒绝安装 1.4.0 并继续使用 1.3.2。
+> 1.4.0 先作为预发布版本发布，桌面端 0.8.21 发布后改为正式版本。
 
 ## 功能
 
@@ -312,8 +313,9 @@ Lithe 主仓库的功能矩阵不收录插件能力，改动插件行为时在�
 
 3. `Release` 工作流会核对标签与版本一致、打包并发布 Release（说明里附 SHA-256 和
    `docs/releases/v<版本>.md`）。`release.yml` 里 `PRERELEASE_TAGS` 列出的版本会标为预发布版本：
-   目前是只能装进新版桌面端的 `v0.0.1`、依赖宿主 #1954、#1964、#1971 的 `v1.0.0`，以及依赖宿主 #2480
-   （`workspace.directoryMarks` 权限，较早的桌面端不认识这个权限、会拒绝安装）的实验版本 `v1.4.0`；
+   目前是只能装进新版桌面端的 `v0.0.1`、依赖宿主 #1954、#1964、#1971 的 `v1.0.0`，以及需要桌面端 0.8.21 的实验版本 `v1.4.0`
+   （宿主 #2480 的 `workspace.directoryMarks` 权限和 Core #218 的 `detection.ignoredPaths`，较早的桌面端会拒绝安装），
+   `v1.4.0` 在桌面端 0.8.21 发布后改为正式版本；
    `v1.0.1`、`v1.1.0`、`v1.2.0`、`v1.3.0`、`v1.3.1` 和 `v1.3.2` 是正式版本。
    `v1.2.0` 和 `v1.3.0` 先以预发布发布，桌面端 0.8.7 带上它们依赖的 #2169 和 #2183 后改为正式版本；
    `v1.3.1` 的宽度排版要靠还没发布的 #2191，但不发宽度的桌面端上退回 1.3.0 的排版，所以直接作为正式版本发布；
