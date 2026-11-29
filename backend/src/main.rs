@@ -8,6 +8,8 @@
 mod language;
 mod modules;
 mod resolution;
+mod run;
+mod run_targets;
 mod scene;
 mod settings;
 mod words;
@@ -43,6 +45,7 @@ fn main() {
     // before; the first sync runs on a thread of its own. A context change
     // lists the contexts again; its failures are recorded as degradations.
     let marks = Arc::new(ModuleMarks::new(backend.handle()));
+    let Ok(runs) = run::Runs::register(&mut backend) else { std::process::exit(1) };
     backend.on_initialize({
         let marks = Arc::clone(&marks);
         move |_initialize| {
@@ -52,6 +55,7 @@ fn main() {
     });
     backend.on_contexts_changed(move |_revision| {
         marks.sync_on_change();
+        runs.sync_reporting();
         Ok(())
     });
     std::process::exit(backend.listen());

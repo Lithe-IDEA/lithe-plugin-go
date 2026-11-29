@@ -47,6 +47,14 @@ gopls、go 和 dlv 仍然用你电脑上的。
 > 较早的桌面端不认识新增的 `workspace.directoryMarks` 权限和 `detection.ignoredPaths`，会拒绝安装 1.4.0 并继续使用 1.3.2。
 > 1.4.0 先作为预发布版本发布，桌面端 0.8.21 发布后改为正式版本，由 Lithe Store 自动追踪收录。
 
+## 当前文件与单个函数/测试运行
+
+Go 的 `main` 在当前文件所在目录执行 `go run .`，保留同包文件依赖；测试文件提供整个文件和单个 `Test`、`Benchmark`、`Fuzz` 入口。
+
+点击前重新读取文档、校验路径和版本，保存成功后才启动；rerun 会重新验证当前声明。工作区相对路径统一使用 `/`，拒绝绝对路径、盘符、反斜杠、`.`、`..` 与控制字符。gutter 使用宿主选择的 Go 工具；旧的 Go executable 绝对路径覆盖设置只作用于原有构建流程，不覆盖新 gutter 入口。
+
+2026-11-30，Windows 11 x64 的真实运行、精确单测试、陈旧版本、保存失败、rerun 和不安全路径回归通过。截图由固定 Viva 无头宿主生成，覆盖明暗主题、中英文及 before/after/hover，见 [截图目录](docs/assets/current-file-runs/)。macOS 原生窗口仍待 CI/实机复验。后端构建工具链固定 Rust 1.100.0。
+
 ## 功能
 
 | 功能 | 说明 |
@@ -65,6 +73,7 @@ gopls、go 和 dlv 仍然用你电脑上的。
 | 新建项目 | 「新建项目」里的 Go：选择 GOROOT，生成 `go.mod`、`.gitignore`，可选生成示例 `main.go`；模块路径默认是小写的项目名，Go 版本默认是所选 Go 的版本 |
 | 工具链 | 在常见位置找到电脑上的 Go 安装；项目可以固定用其中一个构建和运行 |
 | 设置预览 | Go 语言设置页顶部的预览画出悬停文档、参数占位符、gofumpt 格式化和 Staticcheck 分析在编辑器里的效果；Go 构建系统页画出 Lithe 查找 go 的顺序和当前用的是哪一步。改了还没应用的选项会先在预览里显示，并标出“含未应用的修改” |
+
 
 ## 设置和构建选项
 
@@ -244,7 +253,7 @@ Delve 也由 Lithe 启动：每次调试的适配器启动结果（解析、启�
 
 ## 本地打包
 
-先构建画设置预览的后端，需要 Rust 工具链和对应的 target（`rustup target add`）：macOS 上构建 darwin（Apple Silicon 和 Intel
+先构建画设置预览的后端，需要 Rust 1.100.0 工具链和对应的 target（`rustup target add`）：macOS 上构建 darwin（Apple Silicon 和 Intel
 合成一个通用二进制并做 ad-hoc 签名），Windows 上构建 windows-x64 和 windows-arm64。再用 Node.js 22+ 和 `zip`（macOS 或 Linux）打包：
 
 ```bash
