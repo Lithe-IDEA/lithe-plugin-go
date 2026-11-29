@@ -280,7 +280,7 @@ Core 6477e9a），Homebrew 的 Go 1.27.4。在宿主检出里运行 `internal/pr
   不写 `pan` 并声明 `resize`；再以 760 的宽度发 `resize`，检查按新宽度重画且草稿标记仍在。
 
 **依赖的宿主能力**：插件视图和设置区域（1lck/Lithe-IDEA#2183，Core Lithe-core-rust#104），桌面端 0.8.7 起包含。桌面端 0.8.6 同样支持 `ui` 0 和 `backend` 0，Store 按 `requires` 挡不住它，但它不认识 `settingRegions`，装 1.3.0 及更新版本会失败。
-按宽度排版和 `resize` 需要视图事件带 `width` 的宿主（1lck/Lithe-IDEA#2191，固定 Core Lithe-core-rust#109），还没有桌面端版本包含：
+按宽度排版和 `resize` 需要视图事件带 `width` 的宿主（1lck/Lithe-IDEA#2191，固定 Core Lithe-core-rust#109），桌面端 0.8.9 起包含：
 这种宿主量好区域宽度才发 `open`，宽度稳定 400 ms 后给声明了 `resize` 的画布发 `resize`，画布不写 `pan` 时按
 `min(宽/viewBox 宽, 高/viewBox 高)` 从左上角显示整个 viewBox。桌面端 0.8.7、0.8.8 不发宽度，并按“区域宽/viewBox 宽”缩放画布，
 宽窗口里画面跟着放大、下方被画布高度裁掉；1.3.1 在这两个版本上和 1.3.0 相同。
@@ -325,7 +325,8 @@ Core 6477e9a），Homebrew 的 Go 1.27.4。在宿主检出里运行 `internal/pr
   `vendor`、`testdata`、`_old` 和只有 `go.mod.bak` 的 `docs` 都没有插件标记，关闭项目后插件安装目录不变。不需要 go 或 gopls。
 
 **依赖的宿主能力**：`workspace/setDirectoryMarks` 和 `workspace.directoryMarks` 权限（1lck/Lithe-IDEA#2480，固定 Core Lithe-core-rust#215），
-还没有桌面端版本包含。较早的 Core 校验清单时不认识这个权限，报 `plugin.permission.unknown`，装不上 1.4.0，所以 1.4.0 作为预发布版本发布、不进 Lithe Store。
+桌面端 0.8.21 起包含。较早的 Core 校验清单时不认识这个权限，报 `plugin.permission.unknown`，装不上 1.4.0；
+1.4.0 先作为预发布版本发布，桌面端 0.8.21 发布后改为正式版本。
 宿主没有这个方法时后端在 stderr 说明一次，不发标记。
 
 **限制**：
