@@ -326,7 +326,7 @@ Core 6477e9a），Homebrew 的 Go 1.27.4。在宿主检出里运行 `internal/pr
 
 **依赖的宿主能力**：`workspace/setDirectoryMarks` 和 `workspace.directoryMarks` 权限（1lck/Lithe-IDEA#2480，固定 Core Lithe-core-rust#215），
 桌面端 0.8.21 起包含。较早的 Core 校验清单时不认识这个权限，报 `plugin.permission.unknown`，装不上 1.4.0；
-1.4.0 先作为预发布版本发布，桌面端 0.8.21 发布后改为正式版本。
+1.4.0 先作为预发布版本发布，桌面端 0.8.21 发布后改为正式版本，由 Lithe Store 自动追踪收录。
 宿主没有这个方法时后端在 stderr 说明一次，不发标记。
 
 **限制**：

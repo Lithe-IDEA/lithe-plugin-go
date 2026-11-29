@@ -86,8 +86,8 @@ jobs:
           # 1lck/Lithe-IDEA#2183) were published as pre-releases and switched to
           # stable once desktop 0.8.7 shipped both host changes.
           # v1.3.1 lays the settings previews out at the view width and redraws
-          # them on resize (1lck/Lithe-IDEA#2191, Lithe-core-rust#109), which no
-          # desktop release has yet. Desktop 0.8.7 and 0.8.8 send no width and get
+          # them on resize (1lck/Lithe-IDEA#2191, Lithe-core-rust#109), which
+          # desktop 0.8.9 shipped. Desktop 0.8.7 and 0.8.8 send no width and get
           # the 1.3.0 layout, so it is published as a stable release.
           # v1.3.2 adds the delveExecutable setting and
           # debugAdapters[].launch.executableSetting (1lck/Lithe-IDEA#2464,
@@ -96,10 +96,11 @@ jobs:
           # stable release.
           # v1.4.0 marks the directories of nested Go modules through
           # workspace/setDirectoryMarks, which needs the workspace.directoryMarks
-          # permission (1lck/Lithe-IDEA#2480, Lithe-core-rust#215). No desktop
-          # release has it yet and older hosts reject the unknown permission, so
-          # it is published as a pre-release.
-          PRERELEASE_TAGS: v0.0.1 v1.0.0 v1.4.0
+          # permission (1lck/Lithe-IDEA#2480, Lithe-core-rust#215), and declares
+          # detection.ignoredPaths (Lithe-core-rust#218). It was published as a
+          # pre-release and switched to stable once desktop 0.8.21 shipped both;
+          # older hosts reject the manifest and stay on 1.3.2.
+          PRERELEASE_TAGS: v0.0.1 v1.0.0
         run: |
           prerelease=false
           for tag in $PRERELEASE_TAGS; do
