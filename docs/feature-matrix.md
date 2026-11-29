@@ -367,3 +367,13 @@ Core 6477e9a），Homebrew 的 Go 1.27.4。在宿主检出里运行 `internal/pr
 Delve 目前不能在 Windows ARM64 上构建，所以那里没有调试；Delve 加入支持后，同一份包不改就能用，测试也会自动改为实际检查。
 `scripts/test.mjs` 按清单逐条运行版本探测、模型和依赖命令、构建、vet、过滤后的测试、`go env` 目录、gopls 和 dlv 的托管安装、
 gopls 的校验参数和 `dlv dap` 的端点公告。这些只是命令层面的自动化测试，不能代替 Lithe 里的验收，验证列保持 `pending`。
+
+## 当前文件与单个函数/测试运行（本次改动）
+
+| 能力 | macOS | Windows | 证据 |
+| --- | --- | --- | --- |
+| 当前文件入口、单函数/测试 gutter、保存与 rerun 校验、相对路径安全 | implemented / pending | implemented / pending | `backend/src/run.rs`、`backend/src/run_targets.rs`、`scripts/run/actions.mjs`、`docs/assets/current-file-runs/` |
+
+2026-11-30，本地开发包在原生 Windows 11 Pro x64 完成真实工具 action 回归和 Viva 无头截图。宿主固定 `4191c1553486247026c767ccd52b5cd9e8f38115`，Core 固定 `d426f018065c950754140295e857bc71b870139f`。已覆盖 main/脚本、精确单测试、保存失败、陈旧文档、声明移除、rerun 和含中文空格路径；没有把组件或无头测试记作完整原生窗口验收。macOS 原生窗口及其他架构仍待 CI/实机验证。
+
+Go 的 `main` 在当前文件所在目录执行 `go run .`，保留同包文件依赖；测试文件提供整个文件和单个 `Test`、`Benchmark`、`Fuzz` 入口。 gutter 使用宿主选择的 Go 工具；旧的 Go executable 绝对路径覆盖设置只作用于原有构建流程，不覆盖新 gutter 入口。

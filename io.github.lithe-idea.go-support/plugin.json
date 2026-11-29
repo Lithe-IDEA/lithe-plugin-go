@@ -35,7 +35,11 @@
     "ui.contribute",
     "workspace.directoryMarks",
     "workspace.metadata",
-    "workspace.search"
+    "workspace.search",
+    "documents.read",
+    "documents.save",
+    "editor.actions",
+    "run.start"
   ],
   "activationEvents": [
     "onBuildSystem:go",
@@ -237,7 +241,11 @@
         "markers": [
           "go.mod"
         ],
-        "ignoredPaths": ["testdata/", "vendor/", "_*/"]
+        "ignoredPaths": [
+          "testdata/",
+          "vendor/",
+          "_*/"
+        ]
       },
       "invocation": {
         "executables": [

@@ -102,6 +102,11 @@ function notices(targets) {
   for (const entry of sorted) {
     const directory = dirname(entry.manifest_path);
     const files = readdirSync(directory).filter((name) => /^(licen[cs]e|copying|notice)/i.test(name)).sort();
+    if (entry.name === "tree-sitter" && entry.version === "0.25.10" && files.length === 0) {
+      lines.push("", `==== ${entry.name} ${entry.version}: LICENSE ====`, "",
+        lf(readFileSync(resolve("third_party/tree-sitter/LICENSE"), "utf8")).trimEnd());
+      continue;
+    }
     if (files.length === 0) {
       if (!/\bApache-2\.0\b/.test(entry.license ?? "")) {
         throw new Error(`${entry.name} ${entry.version} ships no license file and is not Apache-2.0: ${entry.license}`);
