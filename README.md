@@ -50,7 +50,7 @@ gopls、go 和 dlv 仍然用你电脑上的。
 > 失败用例带断言输出和源码行，运行结束后 ▶ 换成通过、失败或跳过的图标。它需要桌面端 0.8.24 或更新版本
 > （[1lck/Lithe-IDEA#2544](https://github.com/1lck/Lithe-IDEA/pull/2544) 的 `tests/start` 和 `buildProviders`）；
 > 较早的桌面端不认识新增的 `tests.start` 权限和 `buildProviders` 能力要求，会拒绝安装 1.5.0 并继续使用 1.4.0。
-> 1.5.0 先作为预发布版本发布。
+> 桌面端 0.8.24 已经发布，1.5.0 作为正式版本发布，由 Lithe Store 自动追踪收录。
 
 ## 当前文件与单个函数/测试运行
 

@@ -103,8 +103,9 @@ jobs:
           # v1.5.0 runs go test as a build provider and starts editor test
           # runs through tests/start, which needs the tests.start permission
           # and requires.buildProviders (1lck/Lithe-IDEA#2544, desktop
-          # 0.8.24); older hosts reject the manifest and stay on 1.4.0.
-          PRERELEASE_TAGS: v0.0.1 v1.0.0 v1.5.0
+          # 0.8.24); older hosts reject the manifest and stay on 1.4.0. Desktop
+          # 0.8.24 was already published, so it is a stable release.
+          PRERELEASE_TAGS: v0.0.1 v1.0.0
         run: |
           prerelease=false
           for tag in $PRERELEASE_TAGS; do
