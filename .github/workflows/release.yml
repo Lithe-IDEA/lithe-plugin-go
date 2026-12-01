@@ -100,7 +100,11 @@ jobs:
           # detection.ignoredPaths (Lithe-core-rust#218). It was published as a
           # pre-release and switched to stable once desktop 0.8.21 shipped both;
           # older hosts reject the manifest and stay on 1.3.2.
-          PRERELEASE_TAGS: v0.0.1 v1.0.0
+          # v1.5.0 runs go test as a build provider and starts editor test
+          # runs through tests/start, which needs the tests.start permission
+          # and requires.buildProviders (1lck/Lithe-IDEA#2544, desktop
+          # 0.8.24); older hosts reject the manifest and stay on 1.4.0.
+          PRERELEASE_TAGS: v0.0.1 v1.0.0 v1.5.0
         run: |
           prerelease=false
           for tag in $PRERELEASE_TAGS; do

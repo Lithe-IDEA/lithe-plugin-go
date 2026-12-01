@@ -47,8 +47,9 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "go-support-backend"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
+ "libc",
  "lithe-plugin-sdk",
  "serde_json",
  "tree-sitter",
@@ -78,9 +79,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
+name = "libc"
+version = "0.2.191"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+
+[[package]]
 name = "lithe-plugin-sdk"
 version = "0.4.0"
-source = "git+https://github.com/Lithe-IDEA/Lithe-core-rust?rev=914fed28dd0f39f4e2f699214cadedb593d4057f#914fed28dd0f39f4e2f699214cadedb593d4057f"
+source = "git+https://github.com/Lithe-IDEA/Lithe-core-rust?rev=5495f5e873dcae185df276074c59d35c9bc952bf#5495f5e873dcae185df276074c59d35c9bc952bf"
 dependencies = [
  "base64",
  "serde",

@@ -2,10 +2,11 @@
   "schemaVersion": 0,
   "id": "io.github.lithe-idea.go-support",
   "displayName": "Go Support",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "pluginAPIVersion": 0,
   "requires": {
     "backend": 0,
+    "buildProviders": 0,
     "buildSystems": 0,
     "commandInstallers": 0,
     "debugAdapters": 0,
@@ -39,7 +40,8 @@
     "documents.read",
     "documents.save",
     "editor.actions",
-    "run.start"
+    "run.start",
+    "tests.start"
   ],
   "activationEvents": [
     "onBuildSystem:go",
@@ -271,6 +273,17 @@
             "minimumVersion": "1.21"
           }
         ]
+      },
+      "provider": {
+        "launch": {
+          "kind": "packaged",
+          "path": "bin/backend"
+        },
+        "arguments": [
+          "--build-provider"
+        ],
+        "executesProjectCode": true,
+        "mayUseNetwork": true
       },
       "options": [
         {
@@ -567,33 +580,20 @@
         }
       ],
       "test": {
+        "source": "provider",
         "scopes": [
+          "workspace",
           "project",
           "target"
         ],
         "filters": [
+          "suite",
           "case"
         ],
-        "arguments": [
-          "test",
-          "${optionArguments}",
-          {
-            "value": "./...",
-            "when": "noTargetSelected"
-          },
-          {
-            "value": "${target.name}",
-            "when": "targetSelected"
-          },
-          {
-            "value": "-run",
-            "when": "caseSelected"
-          },
-          {
-            "value": "^${test.case:regex}$",
-            "when": "caseSelected"
-          }
-        ]
+        "arguments": [],
+        "results": {
+          "decoder": "provider"
+        }
       },
       "diagnostics": {
         "decoder": "lineMatcher",

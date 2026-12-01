@@ -177,7 +177,7 @@ pub fn discover(path: &str, source: &str) -> Vec<Target> {
     targets
 }
 
-fn regex_literal(name: &str) -> String {
+pub fn regex_literal(name: &str) -> String {
     let mut escaped = String::new();
     for ch in name.chars() {
         if "\\.+*?()|[]{}^$".contains(ch) {

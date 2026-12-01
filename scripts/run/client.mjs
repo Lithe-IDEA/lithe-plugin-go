@@ -20,7 +20,7 @@ export class Client {
      const message=JSON.parse(this.buffer.subarray(end+4,end+4+length));this.buffer=this.buffer.subarray(end+4+length);
      if(message.method && message.id!==undefined){
       const handler=this.hostRequests[message.method];
-      if(handler){Promise.resolve().then(()=>handler(message.params)).then(result=>this.send({id:message.id,result}),error=>this.send({id:message.id,error:{code:-32603,message:error.message}}));}
+      if(handler){Promise.resolve().then(()=>handler(message.params)).then(result=>this.send({id:message.id,result}),error=>this.send({id:message.id,error:{code:error.rpcCode??-32603,message:error.message,...(error.data?{data:error.data}:{})}}));}
       else{const result=message.method==='workspace/configuration'?(message.params?.items??[]).map(()=>({})):null;this.send({id:message.id,result});}
      }else if(message.method){this.notifications(message.method,message.params);}
      else if(message.id!==undefined){const item=this.pending.get(message.id);if(item){this.pending.delete(message.id);clearTimeout(item.timer);message.error?item.reject(Error(JSON.stringify(message.error))):item.resolve(message.result);}}
@@ -40,7 +40,9 @@ export class Client {
  }
  async close(){
   this.fail(Error('Client closed'));
-  if(this.child.pid){try{if(process.platform==='win32'){if(this.child.exitCode===null)execFileSync('taskkill.exe',['/PID',String(this.child.pid),'/T','/F'],{timeout:5000,windowsHide:true,stdio:'ignore'});}else process.kill(-this.child.pid,'SIGKILL');}catch(error){if(error.code!=='ESRCH'&&!(process.platform==='win32'&&error.status===128))throw error;}}
+  if(this.child.pid){try{if(process.platform==='win32'){if(this.child.exitCode===null)execFileSync('taskkill.exe',['/PID',String(this.child.pid),'/T','/F'],{timeout:5000,windowsHide:true,stdio:'ignore'});}else process.kill(-this.child.pid,'SIGKILL');}catch(error){// macOS answers EPERM for a group left with only its exited, unreaped leader;
+   // the bounded wait for the exit below still catches a process that did not stop.
+   if(error.code!=='ESRCH'&&error.code!=='EPERM'&&!(process.platform==='win32'&&error.status===128))throw error;}}
   let timer;try{await Promise.race([this.exited,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Process cleanup timed out')),5000);})]);}finally{clearTimeout(timer);}
  }
 }
