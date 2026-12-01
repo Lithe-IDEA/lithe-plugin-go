@@ -1,8 +1,8 @@
 [package]
 name = "go-support-backend"
-description = "The Go Support plugin's backend: the previews its settings regions draw, and the Go module directories it marks."
+description = "The Go Support plugin's backend: the previews its settings regions draw, the Go module directories it marks, and, as the build provider, the Go tests the Tests window runs."
 # Kept equal to the plugin's version; scripts/package.mjs refuses a mismatch.
-version = "1.4.0"
+version = "1.5.0"
 edition = "2021"
 license = "Apache-2.0"
 rust-version = "1.100"
@@ -13,13 +13,16 @@ name = "backend"
 path = "src/main.rs"
 
 [dependencies]
-# The Rust plugin SDK has no release tag yet. This is the head of
-# Lithe-core-rust#215, which adds workspace/setDirectoryMarks to the SDK; it
-# moves to the Lithe-core-rust main commit once that pull request lands.
-lithe-plugin-sdk = { git = "https://github.com/Lithe-IDEA/Lithe-core-rust", rev = "914fed28dd0f39f4e2f699214cadedb593d4057f" }
+# The Rust plugin SDK has no release tag yet; this is a Lithe-core-rust main
+# commit.
+lithe-plugin-sdk = { git = "https://github.com/Lithe-IDEA/Lithe-core-rust", rev = "5495f5e873dcae185df276074c59d35c9bc952bf" }
 serde_json = "1"
 tree-sitter = "0.25.10"
 tree-sitter-go = "0.25.0"
+
+[target.'cfg(unix)'.dependencies]
+# The test run's process group, so a cancelled run stops every test binary.
+libc = "0.2"
 
 [profile.release]
 strip = true

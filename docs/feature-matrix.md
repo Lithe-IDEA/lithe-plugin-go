@@ -25,6 +25,7 @@
 | `go-run-configuration-types` | 「运行/调试配置」里的 Go 构建和 Go 测试 | implemented / pending | implemented / pending | 2026-11-19 macOS 宿主端到端测试通过（桌面端 0.8.8，宿主 d87f114）；Windows 只有命令层面的 `scripts/test.mjs` |
 | `go-settings-previews` | Go 语言设置页和 Go 构建系统页里插件自己画的预览 | implemented / pending | implemented / pending | 2026-11-19 macOS 宿主端到端测试通过（本地 1.3.1 包，宿主 312a9c63a，即 1lck/Lithe-IDEA#2191 的分支提交）；Windows 后端只在 CI 构建，没有在 Windows 版 Lithe 里运行过 |
 | `go-module-directory-marks` | 实验：把仓库里嵌套 Go 模块的目录标成源代码根目录 | implemented / pending | implemented / pending | 2026-11-28 macOS 宿主端到端测试通过（本地 1.4.0 包，宿主 fe8d10e18，即 1lck/Lithe-IDEA#2480 的分支提交）；Windows 后端只在 CI 构建，没有在 Windows 版 Lithe 里运行过 |
+| `go-native-tests` | Go 测试结果进测试窗口，编辑器 ▶ 走原生测试运行并显示结果图标 | implemented / pending | implemented / pending | 2026-12-02 只有本地自动化：`cargo test`、`scripts/run/actions.mjs`（假宿主 + 真实 `go test` 的 provider 进程）、`scripts/test.mjs`；没有在 Lithe 窗口里运行过 |
 | `go-project-generator` | 「新建项目」里的 Go 模块，GOROOT 选择和 Go 版本默认值 | implemented / pending | implemented / pending | 2026-11-15 macOS 宿主集成测试通过；Windows ARM64、x64 [原生 CI 通过](https://github.com/Lithe-IDEA/lithe-plugin-go/actions/runs/43728078241)（模板生成的模块能构建和测试） |
 
 ## go-support-plugin
@@ -196,6 +197,46 @@ Core `0a15a98`），Go 1.27.4。`node scripts/e2e-host.mjs` 的三个 workbench 
 5. 勾选允许多个实例后连续运行两次，Run 窗口有两个标签；不勾选时第二次运行先停掉第一次。
 6. 在构建选项里设 Build Tags 后运行两种配置，命令带上 `-tags`。
 7. 整个过程中插件安装目录不被写入。
+
+## go-native-tests
+
+**能力**（1.5.0 起）：Go 构建系统的测试由插件后端以 build provider（`backend --build-provider`）执行 `go test -json`，
+把 test2json 事件换成 `litheTestResults` 交给 Core，测试窗口按软件包分组显示 passed、failed、error、skipped，
+失败用例带去掉框架行的输出和第一个 `文件.go:行号:` 位置。作用范围：整个工作区（`./...`）、一个模块实例（`./<目录>/...`）、
+一个软件包（导入路径），可按套件和用例过滤，用例按 `/` 分层精确匹配。
+编辑器 `Test` 函数的 ▶ 在宿主支持 `lithe/host/tests/start` 时走 API-29：从文件向上找最近的 `go.mod`，
+以模块导入路径为套件、函数名为用例启动原生测试运行；`onFinish` 回调 `go.testsFinished` 分页读 `tests/results`，
+记下顶层测试的状态，返回同一软件包里打开的测试文件让宿主重新收集 ▶ 图标（宿主 `actionIcons` 里有的
+`test-passed`、`test-failed`、`test-skipped` 才用）。宿主没有这个方法，或返回 notFound、preconditionFailed（例如模块没被识别）时退回 `run/start`。
+
+**证据**：
+
+- `io.github.lithe-idea.go-support/plugin.json`：`requires.buildProviders: 0`、权限 `tests.start`、
+  `buildSystems[0].provider`（`executesProjectCode`、`mayUseNetwork`）和 `test.source: "provider"`。
+- `backend/src/go_test.rs`：请求解析、参数拼装、事件解析与报告上限；`backend/src/markers.rs`：图标状态；
+  `backend/src/run.rs`：▶ 走 `tests/start` 与回退。`cargo test` 覆盖这些逻辑。
+- `scripts/run/actions.mjs`：假宿主检查 ▶ 发出的 `tests/start` 参数、运行结束后的图标和要重画的文档；
+  再启动真实的 provider 进程跑 `go test`，检查精确用例、失败消息与源码行、拒绝模块外的软件包。
+- `scripts/test.mjs`：清单的 provider 声明和真实的 `go test -json -run ^TestGreet$`。
+
+**依赖的宿主能力**：`tests/start`、`tests/results`、`buildProviders` 和 `tests.start` 权限（1lck/Lithe-IDEA#2544），
+桌面端 0.8.24 起包含。较早的 Core 不认识新权限和能力要求，装不上 1.5.0，继续用 1.4.0。
+
+**限制**：
+
+- 只有 `Test` 函数走测试窗口；`main`、整个文件、`Benchmark`、`Fuzz` 仍走运行窗口。
+- 一次最多报告 10,000 个用例，失败消息共 4 MiB、每条约 64 KiB；超过 1 MiB 的单行事件不解析；构建输出最多约 32 MiB。
+  超出时记降级 `go.test.reportTruncated` 或 `go.test.outputTruncated`。
+- 图标状态只在这次后端运行里有效；子测试与所属函数共用一个 ▶。
+
+**日志**：`lithe/build/test` 成功由 SDK 记 INFO；请求不合法、选择器不支持、找不到 `go.mod`、没有工作区、启动 go 失败记 ERROR
+（`go.test.invalidRequest`、`go.test.unsupportedSelector`、`go.test.noModule`、`go.test.noWorkspace`、`go.startFailed`）；
+截断记 WARN 降级；`go.runAction`、`go.testsFinished` 失败由 SDK 记 ERROR；用户取消不记。
+
+**验证方法**：在 Lithe 0.8.24 打开有多个软件包的 Go 模块，点 `Test` 函数的 ▶，确认测试窗口出现该用例、失败用例显示消息并能跳到源码行、
+▶ 换成对应图标；在测试窗口重新运行单个用例和整次运行；在构建窗口对模块运行测试。macOS 和 Windows 各走一遍。
+
+**最近验证**：2026-12-02，只有上面的本地自动化，未按验证方法验收。
 
 ## go-project-generator
 
