@@ -6,6 +6,9 @@ use semver::Version;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
+use std::time::{Duration, Instant};
+
+mod metadata;
 
 const INVENTORY: &str = "dependencies.inventory";
 const UPDATE: &str = "dependencies.update";
@@ -185,6 +188,7 @@ fn read(
 fn scan(
     ctx: &Context,
     reference: &WorkspaceContext,
+    expired: impl Fn() -> bool,
 ) -> Result<(String, Vec<Value>, bool), FunctionError> {
     let host = ctx.host();
     let contexts = host.workspace().list_contexts()?;
@@ -197,6 +201,9 @@ fn scan(
     else {
         return Ok((String::new(), vec![], false));
     };
+    if expired() {
+        return Ok((String::new(), vec![], true));
+    }
     let found = find_go_mods(&host, reference, root)?;
     let dirs = module_dirs(found.paths.iter().map(String::as_str));
     let mut limited = found.truncated || dirs.len() > 31;
@@ -206,6 +213,10 @@ fn scan(
     let paths = std::iter::once("go.mod".to_owned())
         .chain(dirs.into_iter().take(31).map(|d| format!("{d}/go.mod")));
     'files: for path in paths {
+        if expired() {
+            limited = true;
+            break;
+        }
         if path.len() > 1024 || path.contains(['\\', ':']) || path.chars().any(char::is_control) {
             limited = true;
             continue;
@@ -232,7 +243,7 @@ fn scan(
 }
 
 fn inventory(_: Value, ctx: &Context) -> Result<Value, FunctionError> {
-    let (_, rows, limited) = scan(ctx, authorized(ctx)?)?;
+    let (_, rows, limited) = scan(ctx, authorized(ctx)?, || false)?;
     if limited {
         ctx.diagnostics()
             .degraded(INVENTORY, "go.dependencies.partial", None)?;
@@ -244,7 +255,16 @@ fn outcome(status: &str) -> Value {
     json!({"status":status,"strategy":"none","latest":"","suggested":""})
 }
 
+fn timeout(elapsed: Duration, cap: u64) -> Option<u64> {
+    // Leave time for SDK round trips and serialization within the 6s budget.
+    let remaining = Duration::from_millis(5800)
+        .checked_sub(elapsed)?
+        .as_millis() as u64;
+    (remaining >= 250).then_some(remaining.min(cap))
+}
+
 fn update(params: Value, ctx: &Context) -> Result<Value, FunctionError> {
+    let started = Instant::now();
     let reference = authorized(ctx)?;
     let Some(key) = params["lookup"]
         .as_str()
@@ -252,7 +272,12 @@ fn update(params: Value, ctx: &Context) -> Result<Value, FunctionError> {
     else {
         return Ok(outcome("denied"));
     };
-    let (root, rows, _) = scan(ctx, reference)?;
+    let expired = || timeout(started.elapsed(), 3500).is_none();
+    let (root, rows, _) = scan(ctx, reference, expired)?;
+    ctx.check_cancelled()?;
+    if expired() {
+        return Ok(outcome("failed"));
+    }
     let Some(row) = rows
         .iter()
         .find(|r| r["lookup"] == key && r["reason"] == "")
@@ -265,6 +290,9 @@ fn update(params: Value, ctx: &Context) -> Result<Value, FunctionError> {
     // Workspace replacements override go.mod. Don't resolve local targets.
     let mut path = row["source"].as_str().unwrap_or_default();
     loop {
+        if expired() {
+            return Ok(outcome("failed"));
+        }
         let parent = path.rsplit_once('/').map(|(dir, _)| dir);
         let work = parent.map_or_else(|| "go.work".to_owned(), |dir| format!("{dir}/go.work"));
         if read(ctx, reference, &root, &work)?.is_some_and(|s| s.contains("replace")) {
@@ -275,16 +303,40 @@ fn update(params: Value, ctx: &Context) -> Result<Value, FunctionError> {
         };
         path = dir;
     }
+    let get = |url: String, ms: u64| {
+        ctx.host().network().request(
+            reference,
+            json!({
+                "url":url,"method":"GET","timeoutMilliseconds":ms,"maximumResponseBytes":131072
+            }),
+        )
+    };
     ctx.check_cancelled()?;
-    let response = ctx.host().network().request(
-        reference,
-        json!({
-            "url":format!("https://proxy.golang.org/{name}/@v/list"),"method":"GET",
-            "timeoutMilliseconds":3500,"maximumResponseBytes":131072
-        }),
-    )?;
+    let Some(ms) = timeout(started.elapsed(), 3500) else {
+        return Ok(outcome("failed"));
+    };
+    let response = get(format!("https://proxy.golang.org/{name}/@v/list"), ms)?;
     ctx.check_cancelled()?;
-    Ok(compare(row, &response))
+    let mut result = compare(row, &response);
+    if let Some(source) = metadata::source(name, &result) {
+        if let Some(ms) = timeout(started.elapsed(), 2500) {
+            ctx.check_cancelled()?;
+            let reply = get(source.url(), ms);
+            ctx.check_cancelled()?;
+            match reply {
+                Ok(value) => source.attach(&mut result, &value),
+                Err(_) => {
+                    let _ = ctx.diagnostics().degraded(
+                        UPDATE,
+                        "go.dependencies.metadataUnavailable",
+                        None,
+                    );
+                }
+            }
+        }
+    }
+    ctx.check_cancelled()?;
+    Ok(result)
 }
 
 fn compare(row: &Value, response: &Value) -> Value {
@@ -297,13 +349,12 @@ fn compare(row: &Value, response: &Value) -> Value {
     let Some(current) = row["version"].as_str().and_then(stable) else {
         return outcome("unsupported");
     };
-    let Some(latest) = response["body"]
+    let versions = response["body"]
         .as_str()
         .unwrap_or_default()
         .lines()
-        .filter_map(stable)
-        .max()
-    else {
+        .filter_map(stable);
+    let Some(latest) = versions.clone().max() else {
         return outcome("unknown");
     };
     let mut result = outcome(if latest == current {
@@ -313,6 +364,20 @@ fn compare(row: &Value, response: &Value) -> Value {
     });
     result["latest"] = json!(format!("v{latest}"));
     if latest > current {
+        if let Some(name) = PUBLIC.iter().find(|&&n| row["name"] == n) {
+            let url = format!("https://proxy.golang.org/{name}/@v/list");
+            let mut candidates =
+                vec![json!({"version":result["latest"],"kind":"latest","url":url})];
+            if let Some(patch) = versions
+                .filter(|v| v.major == current.major && v.minor == current.minor && *v > current)
+                .max()
+                .filter(|v| *v != latest)
+            {
+                candidates
+                    .push(json!({"version":format!("v{patch}"),"kind":"sameMinor","url":url}));
+            }
+            result["candidates"] = Value::Array(candidates);
+        }
         let indirect = row["kind"] == "indirect";
         result["status"] = json!(if latest.major != current.major {
             "major"
@@ -373,6 +438,142 @@ mod tests {
         assert!(rows.iter().all(|r| r["lookup"] == ""));
         assert!(!rows[0].to_string().contains("../local"));
         assert!(declarations(&format!("{SAMPLE}replace (\n")).is_none());
+    }
+
+    fn response(body: &str) -> Value {
+        json!({"status":200,"encoding":"utf8","body":body})
+    }
+
+    #[test]
+    fn candidates_are_upgrades_not_recommendations() {
+        let row = &parse("go.mod", SAMPLE)[0];
+        let result = compare(
+            row,
+            &response("v0.23.0\nv0.22.10\nv0.22.9\nv0.22.12-rc.1\nv0.22.10"),
+        );
+        assert_eq!(
+            result["candidates"],
+            json!([
+                {"kind":"latest","version":"v0.23.0","url":"https://proxy.golang.org/golang.org/x/text/@v/list"},
+                {"kind":"sameMinor","version":"v0.22.10","url":"https://proxy.golang.org/golang.org/x/text/@v/list"}
+            ])
+        );
+        assert_eq!(result["suggested"], "");
+        let patch = compare(row, &response("v0.22.1\nv0.22.2"));
+        assert_eq!(patch["candidates"].as_array().unwrap().len(), 1);
+        for version in ["v0.22.0", "v0.21.9", "v0.23.0-rc.1", ""] {
+            let result = compare(row, &response(version));
+            assert!(result.get("candidates").is_none());
+            assert!(metadata::source("golang.org/x/text", &result).is_none());
+        }
+    }
+
+    #[test]
+    fn exact_release_or_unchanged_versions() {
+        // Simulated publisher payloads, not live release assertions.
+        let name = "github.com/google/uuid";
+        let row = json!({"name":name,"version":"v1.5.0"});
+        let base = compare(&row, &response("v1.6.0"));
+        let source = metadata::source(name, &base).unwrap();
+        assert_eq!(
+            source.url(),
+            "https://api.github.com/repos/google/uuid/releases/tags/v1.6.0"
+        );
+        assert_eq!(
+            metadata::source("github.com/stretchr/testify", &base)
+                .unwrap()
+                .url(),
+            "https://api.github.com/repos/stretchr/testify/releases/tags/v1.6.0"
+        );
+        assert!(metadata::source("github.com/google/uuid/sub", &base).is_none());
+        let url = "https://github.com/google/uuid/releases/tag/v1.6.0";
+        let payload = json!({"tag_name":"v1.6.0","html_url":url,"draft":false,"prerelease":false,
+            "name":"UUID release","body":"## What's Changed\n* Fix: Preserve `UUID` formatting by @author in https://github.com/google/uuid/pull/1\n- Review security notes\n```\nFeature: not prose\n```"});
+        let mut result = base.clone();
+        source.attach(&mut result, &response(&payload.to_string()));
+        assert_eq!(
+            result["release"],
+            json!({"version":"v1.6.0","url":url,"recommendation":"","title":"UUID release","summary":"Fix: Preserve UUID formatting Review security notes"})
+        );
+        assert_eq!(
+            result["changes"],
+            json!([{"version":"v1.6.0","kind":"fix","summary":"Fix: Preserve UUID formatting","url":url}])
+        );
+        assert_eq!(result["suggested"], "");
+        for (key, value) in [
+            ("tag_name", json!("v1.6.1")),
+            ("draft", json!(true)),
+            ("prerelease", json!(true)),
+            ("draft", Value::Null),
+            (
+                "html_url",
+                json!("https://github.com/other/uuid/releases/tag/v1.6.0"),
+            ),
+            ("body", Value::Null),
+            (
+                "body",
+                json!("## What's Changed\n<script>bad text</script>"),
+            ),
+        ] {
+            let mut invalid = payload.clone();
+            invalid[key] = value;
+            let mut result = base.clone();
+            source.attach(&mut result, &response(&invalid.to_string()));
+            assert_eq!(result, base);
+        }
+        for reply in [
+            response("not json"),
+            json!({"status":404}),
+            json!({"status":429}),
+        ] {
+            let mut result = base.clone();
+            source.attach(&mut result, &reply);
+            assert_eq!(result, base);
+        }
+    }
+
+    #[test]
+    fn target_mod_requires_matching_module_and_one_go_directive() {
+        let row = &parse("go.mod", SAMPLE)[0];
+        let base = compare(row, &response("v0.30.0"));
+        let source = metadata::source("golang.org/x/text", &base).unwrap();
+        assert_eq!(
+            source.url(),
+            "https://proxy.golang.org/golang.org/x/text/@v/v0.30.0.mod"
+        );
+        let mut result = base.clone();
+        source.attach(
+            &mut result,
+            &response("module golang.org/x/text\n\ngo 1.24.0\ntoolchain go1.25.0"),
+        );
+        assert_eq!(
+            result["compatibility"],
+            json!({"version":"v0.30.0","minimumRuntime":"Go 1.24.0","url":source.url()})
+        );
+        assert!(result.get("release").is_none());
+        for body in [
+            "module golang.org/x/net\ngo 1.24",
+            "module golang.org/x/text\n// go 1.24",
+            "module golang.org/x/text\ngo 1.24rc1",
+            "module golang.org/x/text\ngo 1.24\ngo 1.23",
+        ] {
+            let mut result = base.clone();
+            source.attach(&mut result, &response(body));
+            assert_eq!(result, base);
+        }
+        let mut wrong = response("module golang.org/x/text\ngo 1.24");
+        wrong["url"] = json!("https://proxy.golang.org/golang.org/x/text/@v/v0.29.0.mod");
+        let mut result = base.clone();
+        source.attach(&mut result, &wrong);
+        assert_eq!(result, base);
+    }
+
+    #[test]
+    fn one_budget_includes_workspace_and_list_time() {
+        assert_eq!(timeout(Duration::ZERO, 3500), Some(3500));
+        assert_eq!(timeout(Duration::from_millis(3900), 2500), Some(1900));
+        assert_eq!(timeout(Duration::from_millis(5600), 2500), None);
+        assert_eq!(timeout(Duration::from_secs(6), 3500), None);
     }
 
     #[test]
