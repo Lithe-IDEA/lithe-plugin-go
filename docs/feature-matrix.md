@@ -20,6 +20,17 @@
 
 `backend/src/dependencies.rs` 实现并测试两个 workspace 导出。以 `module example.org/app`、`require golang.org/x/text v0.22.0` 为根清单，在子模块加 `// indirect`，确认能分组，修改版本后旧 lookup 失效。仅接受 `dev.lithe.dependencies` 调用。`workspace.files.read` 读取磁盘 go.mod 和工作区内祖先 go.work；最多 32 份模块清单、256 行，每文件 128 KiB。不解析完整 Go 构建图。`network.request` 仅在确认后查精确白名单中的一个公开模块，使用 Go proxy 的版本列表；非白名单和 replace 不应发请求。无官方原文时不返回 release。SDK 对枚举关闭成功日志，截断报 `go.dependencies.partial`；查询正常返回由 SDK 记录成功，调用失败由 SDK 记录错误，无重试或原生日志。新增 semver、sha2 由 `backend/Cargo.lock` 锁定，随打包脚本汇总许可证。
 
+### 按需查询的来源与降级（macOS / Windows：实现，宿主联调待验）
+
+`dependencies.update` 从入口起共用 6 秒预算，计入重新扫描和检查祖先 go.work 的时间。只通过当前工作区 SDK `network.request` 发 GET，每次最多 128 KiB；列表最多 3500 ms，第二次最多 2500 ms，按剩余时间缩短，预留 200 ms，剩余可用时间不足 250 ms 不发请求。同步宿主调用的中断依赖宿主超时和取消。没有重试，不读取项目指定的 URL。
+
+1. `https://proxy.golang.org/{module}/@v/list`：仅 `github.com/google/uuid`、`github.com/stretchr/testify` 和 `golang.org/x/` 下的 `text`、`net`、`sys`、`crypto`、`mod`、`sync`、`tools`、`time`、`term`。只比较 v0/v1 的完整稳定版本。`candidates` 只列高于当前版本的 `latest`，以及存在且不同的当前主次版本最高补丁 `sameMinor`，来源均为列表。不是推荐，`suggested` 保持为空，直接和间接依赖仍分别为 `review` / `parent`。
+2. 仅有升级时，对 `latest` 追加一次请求，不查第二个候选：
+   - `https://api.github.com/repos/{repo}/releases/tags/{tag}`，`repo` 固定为 `google/uuid` 或 `stretchr/testify`。只接受同 tag、`html_url` 精确为 `https://github.com/{repo}/releases/tag/{tag}`、明确非草稿非预发布的响应。只摘录正文中最多三行可读原文，不翻译；`release.recommendation` 为空。仅明确的 `Breaking change:`、`BREAKING CHANGE:`、`Fix:`、`Bug fix:`、`Feature:`、`Security fix:` 标签可生成 `changes`，复用原文与发布页，不推断影响范围、不生成 `advisories`。
+   - 上述 x 模块使用 `https://proxy.golang.org/{module}/@v/{tag}.mod`，模块名一致且有唯一可识别的 `go` 指令才显示 `compatibility.minimumRuntime`（如 `Go 1.24.0`）。版本来自请求地址，文件本身不含自身版本号。`toolchain` 不是最低版本，不读取提交信息。
+
+第二次请求失败、限流、缺原文或证据不符时保留版本与候选，SDK 请求错误记 `go.dependencies.metadataUnavailable`；取消仍中止。离线运行 `cd backend && cargo test --locked dependencies::tests`，使用固定模拟响应验证原文摘录、错配、缺失、无降级候选及预算；不能替代实际宿主权限、网络与界面验收。
+
 ## 总览
 
 | ID | 能力 | macOS | Windows | 最近验证 |
