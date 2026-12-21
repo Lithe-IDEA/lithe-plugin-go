@@ -2,7 +2,7 @@
 name = "go-support-backend"
 description = "The Go Support plugin's backend: the previews its settings regions draw, the Go module directories it marks, and, as the build provider, the Go tests the Tests window runs."
 # Kept equal to the plugin's version; scripts/package.mjs refuses a mismatch.
-version = "1.5.0"
+version = "1.6.0"
 edition = "2021"
 license = "Apache-2.0"
 rust-version = "1.100"
@@ -17,6 +17,8 @@ path = "src/main.rs"
 # commit.
 lithe-plugin-sdk = { git = "https://github.com/Lithe-IDEA/Lithe-core-rust", rev = "5495f5e873dcae185df276074c59d35c9bc952bf" }
 serde_json = "1"
+semver = "1"
+sha2 = "0.10"
 tree-sitter = "0.25.10"
 tree-sitter-go = "0.25.0"
 

@@ -9,6 +9,7 @@
 //! provider instead: it answers `lithe/build/test` only (`go_test`), so the
 //! Tests window can run, show and rerun every Go test.
 
+mod dependencies;
 mod go_test;
 mod language;
 mod markers;
@@ -52,7 +53,7 @@ fn main() {
         // and degradations are still logged.
         backend.suppress_success_diagnostics(VIEW)
     });
-    if registered.is_err() {
+    if registered.is_err() || dependencies::register(&mut backend).is_err() {
         std::process::exit(1);
     }
     // Host requests wait for the `initialize` answer, which the hook runs

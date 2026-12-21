@@ -210,7 +210,7 @@ impl Failure {
 
 /// The root of a local context that has exactly one: a mark's path is
 /// relative to the context's root and names no root of its own.
-fn single_local_root(context: &Value) -> Option<&str> {
+pub(crate) fn single_local_root(context: &Value) -> Option<&str> {
     if context["authority"]["kind"].as_str() != Some("local") {
         return None;
     }
@@ -222,12 +222,12 @@ fn single_local_root(context: &Value) -> Option<&str> {
 
 /// The `go.mod` paths `findFiles` found under a root, and whether it left
 /// some out.
-struct Found {
-    paths: Vec<String>,
-    truncated: bool,
+pub(crate) struct Found {
+    pub paths: Vec<String>,
+    pub truncated: bool,
 }
 
-fn find_go_mods(
+pub(crate) fn find_go_mods(
     host: &Host,
     reference: &WorkspaceContext,
     root_id: &str,
@@ -268,7 +268,7 @@ fn find_go_mods(
 /// file paths: each `go.mod`'s parent, except the root itself and the
 /// directories the go command skips (`testdata`, `vendor`, and names that
 /// start with `.` or `_`).
-fn module_dirs<'a>(paths: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+pub(crate) fn module_dirs<'a>(paths: impl IntoIterator<Item = &'a str>) -> Vec<String> {
     let mut dirs = BTreeSet::new();
     for path in paths {
         let Some((dir, "go.mod")) = path.rsplit_once('/') else {
