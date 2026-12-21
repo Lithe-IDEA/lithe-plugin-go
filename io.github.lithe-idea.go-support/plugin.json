@@ -2,7 +2,7 @@
   "schemaVersion": 0,
   "id": "io.github.lithe-idea.go-support",
   "displayName": "Go Support",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "pluginAPIVersion": 0,
   "requires": {
     "backend": 0,
@@ -12,11 +12,18 @@
     "debugAdapters": 0,
     "languageServers": 0,
     "languages": 0,
+    "pluginFunctions": 0,
     "projectGenerators": 0,
     "runConfigurationTypes": 0,
     "settings": 0,
     "toolDefinitions": 0,
     "ui": 0
+  },
+  "pluginFunctions": {
+    "exports": [
+      { "id": "dependencies.inventory", "version": 1, "context": "workspace" },
+      { "id": "dependencies.update", "version": 1, "context": "workspace" }
+    ]
   },
   "requiresTools": [
     "go"
@@ -35,7 +42,9 @@
     "project.generate",
     "ui.contribute",
     "workspace.directoryMarks",
+    "workspace.files.read",
     "workspace.metadata",
+    "network.request",
     "workspace.search",
     "documents.read",
     "documents.save",

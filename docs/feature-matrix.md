@@ -16,10 +16,16 @@
 只有按“验证方法”完整走过一遍，并写明日期、插件版本和宿主版本，才能标 `verified`。
 自动化测试的结果写在“最近验证”里，不能代替验收。
 
+## 依赖提供者验收
+
+`backend/src/dependencies.rs` 实现并测试两个 workspace 导出。以 `module example.org/app`、`require golang.org/x/text v0.22.0` 为根清单，在子模块加 `// indirect`，确认能分组，修改版本后旧 lookup 失效。仅接受 `dev.lithe.dependencies` 调用。`workspace.files.read` 读取磁盘 go.mod 和工作区内祖先 go.work；最多 32 份模块清单、256 行，每文件 128 KiB。不解析完整 Go 构建图。`network.request` 仅在确认后查精确白名单中的一个公开模块，使用 Go proxy 的版本列表；非白名单和 replace 不应发请求。无官方原文时不返回 release。SDK 对枚举关闭成功日志，截断报 `go.dependencies.partial`；查询正常返回由 SDK 记录成功，调用失败由 SDK 记录错误，无重试或原生日志。新增 semver、sha2 由 `backend/Cargo.lock` 锁定，随打包脚本汇总许可证。
+
 ## 总览
 
 | ID | 能力 | macOS | Windows | 最近验证 |
 | --- | --- | --- | --- | --- |
+| `go-dependencies-inventory` | API-35 v1 本地单根、多模块 go.mod 直接与间接声明 | partial / pending | partial / pending | 2026-12-21 1.6.0 macOS arm64 Rust 单测、成品模拟 RPC 通过；未验真实宿主 |
+| `go-dependencies-update` | API-35 v1 确认后单项稳定版本查询 | partial / pending | partial / pending | 2026-12-21 1.6.0 macOS arm64 模拟 RPC 确认前零请求、确认后单次请求；未验真实网络 |
 | `go-support-plugin` | gopls 代码智能、Go Modules 构建、运行与 `go test` | implemented / pending | implemented / pending | 2026-11-15 macOS 宿主端到端测试通过；Windows ARM64、x64 [原生 CI 通过](https://github.com/Lithe-IDEA/lithe-plugin-go/actions/runs/43728078241) |
 | `go-debug-delve` | 用用户的 Delve 调试 Go 包 | implemented / pending | partial / pending | 2026-11-15 macOS 宿主端到端测试通过；Windows x64 [原生 CI 通过](https://github.com/Lithe-IDEA/lithe-plugin-go/actions/runs/43728078241)；Windows ARM64 上 Delve 不支持 |
 | `go-run-configuration-types` | 「运行/调试配置」里的 Go 构建和 Go 测试 | implemented / pending | implemented / pending | 2026-11-19 macOS 宿主端到端测试通过（桌面端 0.8.8，宿主 d87f114）；Windows 只有命令层面的 `scripts/test.mjs` |
