@@ -15,8 +15,6 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
 
 const COLLECT: &str = "go.collectActions";
 const INVOKE: &str = "go.runAction";
@@ -29,7 +27,6 @@ const MAX_RESULT_PAGES: usize = 640;
 pub struct Runs {
     handle: BackendHandle,
     stop: Cancellation,
-    worker: Mutex<Option<JoinHandle<()>>>,
     bindings: Mutex<HashMap<String, (u64, Subscription)>>,
 }
 
@@ -38,7 +35,6 @@ impl Runs {
         let runs = Arc::new(Self {
             handle: backend.handle(),
             stop: Cancellation::new(),
-            worker: Mutex::new(None),
             bindings: Mutex::new(HashMap::new()),
         });
         let markers = Arc::new(Markers::default());
@@ -60,11 +56,11 @@ impl Runs {
             .function(FINISHED, move |params, context| {
                 finished(params, context, &markers)
             })?;
-        backend.on_initialize({
+        backend.on_ready({
             let runs = Arc::clone(&runs);
-            move |init| {
-                if init.functions_version().is_some() {
-                    runs.start_registration()?;
+            move || {
+                if runs.handle.host().negotiated() {
+                    runs.sync_reporting();
                 }
                 Ok(())
             }
@@ -74,34 +70,6 @@ impl Runs {
             move || runs.close()
         });
         Ok(runs)
-    }
-
-    /// The SDK holds its initialization state through the response. The one
-    /// startup worker waits for that boundary, with a deadline and cancellation.
-    fn start_registration(self: &Arc<Self>) -> Result<(), FunctionError> {
-        let runs = Arc::clone(self);
-        let worker = thread::Builder::new()
-            .name("go-run-actions".into())
-            .spawn(move || {
-                let deadline = Instant::now() + Duration::from_secs(10);
-                while !runs.handle.host().negotiated() {
-                    if runs.stop.wait_timeout(Duration::from_millis(10)) {
-                        return;
-                    }
-                    if Instant::now() >= deadline {
-                        let _ = runs.handle.diagnostics().degraded(
-                            "notification",
-                            "go.run.registrationFailed",
-                            Some(1),
-                        );
-                        return;
-                    }
-                }
-                runs.sync_reporting();
-            })
-            .map_err(|_| FunctionError::internal("go.run.registrationUnavailable"))?;
-        *self.worker.lock().unwrap() = Some(worker);
-        Ok(())
     }
 
     pub fn sync_reporting(&self) {
@@ -126,62 +94,72 @@ impl Runs {
         {
             return Ok(());
         }
-        let contexts = host.workspace().list_contexts()?;
-        let mut bindings = self.bindings.lock().unwrap();
-        let mut seen = HashSet::new();
-        for context in contexts["contexts"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|context| context["authority"]["kind"] == "local")
-            .take(32)
-        {
-            let reference = WorkspaceContext::from_value(context)?;
-            let id = reference.context_id().to_owned();
-            seen.insert(id.clone());
-            if bindings
-                .get(&id)
-                .is_some_and(|(generation, _)| *generation == reference.generation())
+        // Serialize the snapshot with its updates. A context change can arrive
+        // while the ready hook is still waiting for its first list response.
+        // Collect stale subscriptions and dispose them after dropping the lock:
+        // Subscription::dispose ignores self.stop, so holding self.bindings
+        // across dispose could deadlock with shutdown's Runs::close on the reader thread.
+        let mut stale = Vec::new();
+        let sync_result: Result<(), lithe_plugin_sdk::SdkError> = (|| {
+            let mut bindings = self.bindings.lock().unwrap();
+            let contexts = host.workspace().list_contexts()?;
+            let mut seen = HashSet::new();
+            for context in contexts["contexts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|context| context["authority"]["kind"] == "local")
+                .take(32)
             {
-                continue;
+                let reference = WorkspaceContext::from_value(context)?;
+                let id = reference.context_id().to_owned();
+                seen.insert(id.clone());
+                if bindings
+                    .get(&id)
+                    .is_some_and(|(generation, _)| *generation == reference.generation())
+                {
+                    continue;
+                }
+                if let Some((_, old)) = bindings.remove(&id) {
+                    stale.push(old);
+                }
+                let subscription = host.editor().register_actions(
+                    &reference,
+                    json!({
+                        "id": "goRunActions", "function": COLLECT,
+                        "selector": {"fileExtensions": ["go"], "fileNames": []}
+                    }),
+                )?;
+                bindings.insert(id, (reference.generation(), subscription));
             }
-            if let Some((_, old)) = bindings.remove(&id) {
-                old.dispose()?;
+            let gone: Vec<_> = bindings
+                .keys()
+                .filter(|id| !seen.contains(*id))
+                .cloned()
+                .collect();
+            for id in gone {
+                if let Some((_, old)) = bindings.remove(&id) {
+                    stale.push(old);
+                }
             }
-            let subscription = host.editor().register_actions(
-                &reference,
-                json!({
-                    "id": "goRunActions", "function": COLLECT,
-                    "selector": {"fileExtensions": ["go"], "fileNames": []}
-                }),
-            )?;
-            bindings.insert(id, (reference.generation(), subscription));
+            Ok(())
+        })();
+        let mut first_err = sync_result.err();
+        for old in stale {
+            if let Err(err) = old.dispose() {
+                if first_err.is_none() {
+                    first_err = Some(err);
+                }
+            }
         }
-        let gone: Vec<_> = bindings
-            .keys()
-            .filter(|id| !seen.contains(*id))
-            .cloned()
-            .collect();
-        for id in gone {
-            if let Some((_, old)) = bindings.remove(&id) {
-                old.dispose()?;
-            }
+        match first_err {
+            Some(err) => Err(err),
+            None => Ok(()),
         }
-        Ok(())
     }
 
     fn close(&self) {
         self.stop.cancel();
-        if let Some(worker) = self.worker.lock().unwrap().take() {
-            // Cancelling also ends any outstanding SDK host request.
-            if worker.join().is_err() {
-                let _ = self.handle.diagnostics().degraded(
-                    "shutdown",
-                    "go.run.registrationFailed",
-                    Some(1),
-                );
-            }
-        }
         // The host withdraws all session bindings atomically at shutdown.
         self.bindings.lock().unwrap().clear();
     }
