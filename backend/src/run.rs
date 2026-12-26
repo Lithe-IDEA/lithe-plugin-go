@@ -96,48 +96,66 @@ impl Runs {
         }
         // Serialize the snapshot with its updates. A context change can arrive
         // while the ready hook is still waiting for its first list response.
-        let mut bindings = self.bindings.lock().unwrap();
-        let contexts = host.workspace().list_contexts()?;
-        let mut seen = HashSet::new();
-        for context in contexts["contexts"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|context| context["authority"]["kind"] == "local")
-            .take(32)
-        {
-            let reference = WorkspaceContext::from_value(context)?;
-            let id = reference.context_id().to_owned();
-            seen.insert(id.clone());
-            if bindings
-                .get(&id)
-                .is_some_and(|(generation, _)| *generation == reference.generation())
+        // Collect stale subscriptions and dispose them after dropping the lock:
+        // Subscription::dispose ignores self.stop, so holding self.bindings
+        // across dispose could deadlock with shutdown's Runs::close on the reader thread.
+        let mut stale = Vec::new();
+        let sync_result: Result<(), lithe_plugin_sdk::SdkError> = (|| {
+            let mut bindings = self.bindings.lock().unwrap();
+            let contexts = host.workspace().list_contexts()?;
+            let mut seen = HashSet::new();
+            for context in contexts["contexts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|context| context["authority"]["kind"] == "local")
+                .take(32)
             {
-                continue;
+                let reference = WorkspaceContext::from_value(context)?;
+                let id = reference.context_id().to_owned();
+                seen.insert(id.clone());
+                if bindings
+                    .get(&id)
+                    .is_some_and(|(generation, _)| *generation == reference.generation())
+                {
+                    continue;
+                }
+                if let Some((_, old)) = bindings.remove(&id) {
+                    stale.push(old);
+                }
+                let subscription = host.editor().register_actions(
+                    &reference,
+                    json!({
+                        "id": "goRunActions", "function": COLLECT,
+                        "selector": {"fileExtensions": ["go"], "fileNames": []}
+                    }),
+                )?;
+                bindings.insert(id, (reference.generation(), subscription));
             }
-            if let Some((_, old)) = bindings.remove(&id) {
-                old.dispose()?;
+            let gone: Vec<_> = bindings
+                .keys()
+                .filter(|id| !seen.contains(*id))
+                .cloned()
+                .collect();
+            for id in gone {
+                if let Some((_, old)) = bindings.remove(&id) {
+                    stale.push(old);
+                }
             }
-            let subscription = host.editor().register_actions(
-                &reference,
-                json!({
-                    "id": "goRunActions", "function": COLLECT,
-                    "selector": {"fileExtensions": ["go"], "fileNames": []}
-                }),
-            )?;
-            bindings.insert(id, (reference.generation(), subscription));
+            Ok(())
+        })();
+        let mut first_err = sync_result.err();
+        for old in stale {
+            if let Err(err) = old.dispose() {
+                if first_err.is_none() {
+                    first_err = Some(err);
+                }
+            }
         }
-        let gone: Vec<_> = bindings
-            .keys()
-            .filter(|id| !seen.contains(*id))
-            .cloned()
-            .collect();
-        for id in gone {
-            if let Some((_, old)) = bindings.remove(&id) {
-                old.dispose()?;
-            }
+        match first_err {
+            Some(err) => Err(err),
+            None => Ok(()),
         }
-        Ok(())
     }
 
     fn close(&self) {
