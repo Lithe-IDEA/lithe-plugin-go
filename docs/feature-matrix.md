@@ -368,7 +368,7 @@ Core 6477e9a），Homebrew 的 Go 1.27.4。在宿主检出里运行 `internal/pr
 **能力**（实验，1.4.0 起）：打开工作区时，插件后端经宿主的文件搜索（`workspace/findFiles`）找出根目录以下各层的 `go.mod`，
 用 `workspace/setDirectoryMarks` 把每个嵌套模块所在的目录标成内置角色 `sources`（项目树里显示为「源代码根目录」），一眼能看出哪些目录是独立模块。
 根目录本身的模块不标（宿主不给工作区根目录加标记）；`vendor`、`testdata` 和以 `.`、`_` 开头的目录里的 `go.mod` 不算，
-和 go 命令的规则一致；只有文件名正好是 `go.mod` 才算。后端启动后先等会话就绪再查找；宿主的工作区上下文变化（打开或关闭项目）时重新查找，
+和 go 命令的规则一致；只有文件名正好是 `go.mod` 才算。SDK 写出初始化应答后在 `on_ready` 中首次查找；宿主的工作区上下文变化（打开或关闭项目）时重新查找，
 模块目录变了才重新发标记，模块全没了就发空列表清掉。标记只在宿主内存里，不写项目文件；关闭项目、停用插件或后端停止后随之消失。
 用户自己在项目树里设的目录类型、颜色、取消的排除和项目共享的目录规则都排在插件标记之上。
 
@@ -377,7 +377,7 @@ Core 6477e9a），Homebrew 的 Go 1.27.4。在宿主检出里运行 `internal/pr
 - `io.github.lithe-idea.go-support/plugin.json`：权限 `workspace.metadata`（列出打开的工作区）、`workspace.search`（按文件名查找）、
   `workspace.directoryMarks`（标记目录），激活事件 `onWorkspaceOpen`。
 - `backend/src/modules.rs`：查找、过滤和发标记；`cargo test --locked` 检查嵌套模块的目录被标、根目录和 go 命令跳过的目录不标、
-  只认正好叫 `go.mod` 的文件、目录排序去重，以及只在模块目录变化时才重新发标记。CI 不跑 `cargo test`，只构建后端。
+  只认正好叫 `go.mod` 的文件、目录排序去重，以及只在模块目录变化时才重新发标记。
 - `e2e/host/desktop/internal/workbench/official_go_plugin_module_marks_e2e_test.go`：安装插件包后打开一个有多个模块的仓库，
   等后端随工作区启动并标出 `tools` 和 `services/api`，检查 Core 把 `tools` 解析成项目树里由插件给出的 `sources`，
   `vendor`、`testdata`、`_old` 和只有 `go.mod.bak` 的 `docs` 都没有插件标记，关闭项目后插件安装目录不变。不需要 go 或 gopls。
@@ -385,7 +385,10 @@ Core 6477e9a），Homebrew 的 Go 1.27.4。在宿主检出里运行 `internal/pr
 **依赖的宿主能力**：`workspace/setDirectoryMarks` 和 `workspace.directoryMarks` 权限（1lck/Lithe-IDEA#2480，固定 Core Lithe-core-rust#215），
 桌面端 0.8.21 起包含。较早的 Core 校验清单时不认识这个权限，报 `plugin.permission.unknown`，装不上 1.4.0；
 1.4.0 先作为预发布版本发布，桌面端 0.8.21 发布后改为正式版本，由 Lithe Store 自动追踪收录。
-宿主没有这个方法时后端在 stderr 说明一次，不发标记。
+宿主没有这个方法时后端通过 SDK 上报一次 `go.modules.marksUnavailable`，不发标记。
+
+**启动同步（1lck/Lithe-IDEA#2484）**：模块标记和运行操作分别注册就绪回调。每项从读取工作区到应用结果串行执行，避免较旧的查询结果覆盖后来的通知。首次读取失败时上报一次降级，等下次工作区变化时重新读取。
+`scripts/run/actions.mjs` 用真实后端检查首次读取失败只记一次、工作区变化后恢复标记、缺少标记能力时仍注册运行操作。macOS arm64 本地通过，Windows 和 Linux 的本次验证以 CI 为准。
 
 **限制**：
 

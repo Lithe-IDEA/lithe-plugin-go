@@ -29,7 +29,8 @@ let snapshot, saveFailure = false, operation = 0;
 let nativeTests = false;
 const testStarts = [];
 let resultPages = [];
-let registered;
+let registered, missingMarks;
+const unsupportedMarks = new Promise(resolve => {missingMarks = resolve;});
 const registration = new Promise(resolve => {registered = resolve;});
 const source = 'package main\nimport "fmt"\nfunc main() { fmt.Println(message()) }\n';
 const testSource = 'package main\nimport "testing"\nfunc TestSelected(t *testing.T) { t.Log("SELECTED_OK") }\nfunc TestSibling(t *testing.T) { t.Fatal("SIBLING_MUST_NOT_RUN") }\n';
@@ -41,7 +42,9 @@ write('cmd/hello/helper.go', 'package main\nfunc message() string { return "MAIN
 write(testRelative, testSource);
 write('go.mod', 'module example.com/run-actions\ngo 1.23\n');
 const digestBefore = createHash('sha256').update(readFileSync(backend)).digest('hex');
-const client = new Client(backend, [], {cwd: repository, windowsHide: true, hostRequests: {
+const client = new Client(backend, [], {cwd: repository, windowsHide: true, notifications(method, params) {
+  if (method === 'lithe/log' && params.code === 'go.modules.marksUnavailable') missingMarks(params);
+}, hostRequests: {
   'lithe/host/getCapabilities': () => ({services: {
     editor: {methods: ['lithe/host/editor/registerActions'], options: {actionIcons: ['run', 'run-all', 'test', 'test-passed', 'test-failed', 'test-skipped']}},
     run: {methods: ['lithe/host/run/start']}, tests: {methods: ['lithe/host/tests/start', 'lithe/host/tests/results']},
@@ -107,10 +110,72 @@ async function providerChecks() {
     await provider.close();
   }
 }
+async function checkModuleReadiness() {
+  let listings = 0;
+  let changed = false;
+  let signal, marked;
+  const updated = new Promise(resolve => { marked = resolve; });
+  const observed = new Promise(resolve => { signal = resolve; });
+  const probe = new Client(backend, [], {
+    cwd: repository, windowsHide: true,
+    hostRequests: {
+      'lithe/host/getCapabilities': () => ({services: {
+        workspace: {methods: ['lithe/host/workspace/listContexts', 'lithe/host/workspace/findFiles',
+          'lithe/host/workspace/setDirectoryMarks']},
+      }}),
+      'lithe/host/workspace/listContexts': () => {
+        listings++;
+        if (changed) return {contexts: [context]};
+        if (listings > 1) signal('unexpected retry');
+        throw Error('listing unavailable');
+      },
+      'lithe/host/workspace/findFiles': () => ({matches: [{path: 'tools/go.mod'}, {path: 'vendor/demo/go.mod'}]}),
+      'lithe/host/workspace/setDirectoryMarks': params => {
+        marked(params.marks);
+        return {};
+      },
+    },
+    notifications(method, params) {
+      if (method === 'lithe/log' && params.code === 'go.modules.contextsUnavailable') signal(params);
+    },
+  });
+  let timer;
+  try {
+    await probe.request('initialize', {capabilities: {experimental: {
+      litheFunctions: {versions: [0]}, litheLogging: {versions: [0]},
+    }}}, 10000);
+    // No initialized or workspace notification: the first query belongs to ready.
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(Error('No module sync result')), 10000);
+    });
+    const fact = await Promise.race([observed, deadline]);
+    assert.equal(listings, 1, 'a host failure must not trigger readiness polling');
+    assert.equal(fact.kind, 'degraded');
+    assert.equal(fact.count, 1);
+    changed = true;
+    probe.notify('lithe/host/workspace/didChangeContexts', {revision: 2});
+    assert.deepEqual(await Promise.race([updated, deadline]), [{path: 'tools', role: 'sources'}]);
+    assert.equal(listings, 2);
+  } finally {
+    clearTimeout(timer);
+    try { await probe.request('shutdown', null, 5000); probe.notify('exit'); } catch {}
+    await probe.close();
+  }
+}
+
 try {
+  await check('module discovery reports one failed query and recovers on a context change', checkModuleReadiness);
   await client.request('initialize',{capabilities:{experimental:{litheFunctions:{versions:[0]},litheLogging:{versions:[0]}}}},10000);
   client.notify('initialized',{});
-  let timer;try {await Promise.race([registration,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Action registration timed out')),10000);})]);}finally{clearTimeout(timer);}
+  let timer;
+  try {
+    const [, fact] = await Promise.race([Promise.all([registration, unsupportedMarks]),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(Error('Action or module registration timed out')), 10000); })]);
+    assert.equal(fact.kind, 'degraded');
+    assert.equal(fact.count, 1);
+  } finally {
+    clearTimeout(timer);
+  }
   setDocument(relative,source);
   const main = (await invoke(`${language}.collectActions`,snapshot)).actions.find(action=>action.icon==='run');
   assert.ok(main,'main action');

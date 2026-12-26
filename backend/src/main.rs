@@ -56,20 +56,18 @@ fn main() {
     if registered.is_err() || dependencies::register(&mut backend).is_err() {
         std::process::exit(1);
     }
-    // Host requests wait for the `initialize` answer, which the hook runs
-    // before; the first sync runs on a thread of its own. A context change
-    // lists the contexts again; its failures are recorded as degradations.
+    // The SDK dispatches ready after the initialize response, off the reader thread.
     let marks = Arc::new(ModuleMarks::new(backend.handle()));
     let Ok(runs) = run::Runs::register(&mut backend) else { std::process::exit(1) };
-    backend.on_initialize({
+    backend.on_ready({
         let marks = Arc::clone(&marks);
-        move |_initialize| {
-            marks.sync_after_initialize();
+        move || {
+            marks.sync_reporting();
             Ok(())
         }
     });
     backend.on_contexts_changed(move |_revision| {
-        marks.sync_on_change();
+        marks.sync_reporting();
         runs.sync_reporting();
         Ok(())
     });

@@ -12,8 +12,6 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
-use std::thread;
-use std::time::Duration;
 
 use lithe_plugin_sdk::{BackendHandle, Host, SdkError, WorkspaceContext};
 use serde_json::{json, Value};
@@ -32,11 +30,6 @@ const ROLE: &str = "sources";
 /// across its pages, below the 500 marks one call may set.
 const PAGE: u64 = 200;
 
-/// How long the first sync waits for the session, a step at a time: host
-/// requests fail until the host has answered `initialize`.
-const FIRST_SYNC_INTERVAL: Duration = Duration::from_millis(250);
-const FIRST_SYNC_ATTEMPTS: u32 = 40;
-
 /// What the backend last set for a context: its generation and the module
 /// directories, sorted.
 type Sent = (u64, Vec<String>);
@@ -46,8 +39,7 @@ pub struct ModuleMarks {
     /// Held for the whole of a sync, so syncs from the first one and from
     /// context changes take turns.
     sent: Mutex<HashMap<String, Sent>>,
-    /// Whether the backend already said on stderr that the host cannot set
-    /// marks.
+    /// Report a missing host capability only once per session.
     noted_unsupported: AtomicBool,
 }
 
@@ -60,31 +52,8 @@ impl ModuleMarks {
         }
     }
 
-    /// Runs the first sync on a thread of its own once the session is
-    /// ready. Retries only while the contexts cannot be listed; when they
-    /// never can, records `go.modules.contextsUnavailable`.
-    pub fn sync_after_initialize(self: &std::sync::Arc<Self>) {
-        let marks = std::sync::Arc::clone(self);
-        let spawned = thread::Builder::new()
-            .name("go-module-marks".into())
-            .spawn(move || {
-                for attempt in 1..=FIRST_SYNC_ATTEMPTS {
-                    thread::sleep(FIRST_SYNC_INTERVAL);
-                    match marks.sync() {
-                        Ok(()) => return,
-                        Err(_) if attempt < FIRST_SYNC_ATTEMPTS => continue,
-                        Err(_) => marks.report("go.modules.contextsUnavailable", 1),
-                    }
-                }
-            });
-        if spawned.is_err() {
-            self.report("go.modules.contextsUnavailable", 1);
-        }
-    }
-
-    /// Syncs after the host's contexts changed; when they cannot be listed,
-    /// records `go.modules.contextsUnavailable`.
-    pub fn sync_on_change(&self) {
+    /// Used by both the SDK ready hook and later workspace notifications.
+    pub fn sync_reporting(&self) {
         if self.sync().is_err() {
             self.report("go.modules.contextsUnavailable", 1);
         }
@@ -93,17 +62,13 @@ impl ModuleMarks {
     /// Lists the contexts again and sets the marks of each that changed.
     /// An error means the contexts could not be listed; failures in one
     /// context are recorded and the others still sync.
-    pub fn sync(&self) -> Result<(), SdkError> {
+    fn sync(&self) -> Result<(), SdkError> {
         let mut sent = lock(&self.sent);
         let host = self.handle.host();
         let listed = host.workspace().list_contexts()?;
-        // Asked after listing: before the session is ready the SDK answers
-        // false instead of failing.
         if !host.supports(SET_DIRECTORY_MARKS)? {
             if !self.noted_unsupported.swap(true, Ordering::Relaxed) {
-                eprintln!(
-                    "go-support: this Lithe cannot mark directories; Go modules are not marked"
-                );
+                self.report("go.modules.marksUnavailable", 1);
             }
             return Ok(());
         }

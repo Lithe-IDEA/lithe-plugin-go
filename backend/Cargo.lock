@@ -143,7 +143,7 @@ checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 [[package]]
 name = "lithe-plugin-sdk"
 version = "0.4.0"
-source = "git+https://github.com/Lithe-IDEA/Lithe-core-rust?rev=5495f5e873dcae185df276074c59d35c9bc952bf#5495f5e873dcae185df276074c59d35c9bc952bf"
+source = "git+https://github.com/Lithe-IDEA/Lithe-core-rust?rev=0ff8bf6d3682928de01b1a9a89ddfbc4585d3573#0ff8bf6d3682928de01b1a9a89ddfbc4585d3573"
 dependencies = [
  "base64",
  "serde",
