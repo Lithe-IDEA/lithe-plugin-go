@@ -101,7 +101,7 @@ dependencies = [
 
 [[package]]
 name = "go-support-backend"
-version = "1.6.0"
+version = "1.5.1"
 dependencies = [
  "libc",
  "lithe-plugin-sdk",
