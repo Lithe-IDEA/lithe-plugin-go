@@ -2,7 +2,7 @@
 name = "go-support-backend"
 description = "The Go Support plugin's backend: the previews its settings regions draw, the Go module directories it marks, and, as the build provider, the Go tests the Tests window runs."
 # Kept equal to the plugin's version; scripts/package.mjs refuses a mismatch.
-version = "1.6.0"
+version = "1.5.1"
 edition = "2021"
 license = "Apache-2.0"
 rust-version = "1.100"
