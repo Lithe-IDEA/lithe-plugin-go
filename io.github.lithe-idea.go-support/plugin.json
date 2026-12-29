@@ -2,20 +2,28 @@
   "schemaVersion": 0,
   "id": "io.github.lithe-idea.go-support",
   "displayName": "Go Support",
-  "version": "1.3.1",
+  "version": "1.5.1",
   "pluginAPIVersion": 0,
   "requires": {
     "backend": 0,
+    "buildProviders": 0,
     "buildSystems": 0,
     "commandInstallers": 0,
     "debugAdapters": 0,
     "languageServers": 0,
     "languages": 0,
+    "pluginFunctions": 0,
     "projectGenerators": 0,
     "runConfigurationTypes": 0,
     "settings": 0,
     "toolDefinitions": 0,
     "ui": 0
+  },
+  "pluginFunctions": {
+    "exports": [
+      { "id": "dependencies.inventory", "version": 1, "context": "workspace" },
+      { "id": "dependencies.update", "version": 1, "context": "workspace" }
+    ]
   },
   "requiresTools": [
     "go"
@@ -32,12 +40,23 @@
     "languageServer.launch",
     "process.build",
     "project.generate",
-    "ui.contribute"
+    "ui.contribute",
+    "workspace.directoryMarks",
+    "workspace.files.read",
+    "workspace.metadata",
+    "network.request",
+    "workspace.search",
+    "documents.read",
+    "documents.save",
+    "editor.actions",
+    "run.start",
+    "tests.start"
   ],
   "activationEvents": [
     "onBuildSystem:go",
     "onDebug:delve",
-    "onLanguage:go"
+    "onLanguage:go",
+    "onWorkspaceOpen"
   ],
   "settings": [
     {
@@ -51,6 +70,16 @@
       "page": {
         "buildSystemID": "go"
       },
+      "section": "Go toolchain"
+    },
+    {
+      "id": "delveExecutable",
+      "type": "file",
+      "title": "Delve executable",
+      "description": "The local Delve program used for debugging. Leave empty to look for dlv on PATH, then in plugin installation directories.",
+      "default": "",
+      "placeholder": "Automatic: find dlv",
+      "effect": "nextRun",
       "section": "Go toolchain"
     },
     {
@@ -222,6 +251,11 @@
       "detection": {
         "markers": [
           "go.mod"
+        ],
+        "ignoredPaths": [
+          "testdata/",
+          "vendor/",
+          "_*/"
         ]
       },
       "invocation": {
@@ -248,6 +282,17 @@
             "minimumVersion": "1.21"
           }
         ]
+      },
+      "provider": {
+        "launch": {
+          "kind": "packaged",
+          "path": "bin/backend"
+        },
+        "arguments": [
+          "--build-provider"
+        ],
+        "executesProjectCode": true,
+        "mayUseNetwork": true
       },
       "options": [
         {
@@ -544,33 +589,20 @@
         }
       ],
       "test": {
+        "source": "provider",
         "scopes": [
+          "workspace",
           "project",
           "target"
         ],
         "filters": [
+          "suite",
           "case"
         ],
-        "arguments": [
-          "test",
-          "${optionArguments}",
-          {
-            "value": "./...",
-            "when": "noTargetSelected"
-          },
-          {
-            "value": "${target.name}",
-            "when": "targetSelected"
-          },
-          {
-            "value": "-run",
-            "when": "caseSelected"
-          },
-          {
-            "value": "^${test.case:regex}$",
-            "when": "caseSelected"
-          }
-        ]
+        "arguments": [],
+        "results": {
+          "decoder": "provider"
+        }
       },
       "diagnostics": {
         "decoder": "lineMatcher",
@@ -664,6 +696,7 @@
         }
       },
       "launch": {
+        "executableSetting": "delveExecutable",
         "process": {
           "launch": {
             "kind": "systemCommand",

@@ -20,6 +20,14 @@ import (
 	"github.com/vivaui/viva/app"
 )
 
+// The remote host has a session console and delivers settings by scope.
+// Keep the shared fixture calls valid on the older pinned local host too.
+func officialGoDebugOutput(p *project) string { return debugConsoleText(p) }
+
+func applyOfficialGoEffects(a *App, owner core.PluginSettingsOwner, effects []string) {
+	a.applyPluginSettingsEffects(owner, core.SettingsDelivery{Effects: effects})
+}
+
 // Use a disposable Linux SSH host with go, gopls and dlv on the remote login PATH. Set
 // LITHE_TEST_GO_SSH_HOST to its OpenSSH alias, LITHE_TEST_GO_PLUGIN_ARCHIVE to
 // the local plugin ZIP and LITHE_REMOTE_SERVER_STAGE to the staged server builds.
@@ -110,7 +118,7 @@ func TestRunsOnLinux(t *testing.T) {
 }
 `,
 	} {
-		if _, saved, err := client.RemoteWriteFile(setupCtx, session, path.Join(directory.Path, name), []byte(content), nil); err != nil || !saved {
+		if _, saved, err := client.RemoteWriteFile(setupCtx, session, path.Join(directory.Path, name), []byte(content), nil, directory.Path); err != nil || !saved {
 			t.Fatalf("write remote %s: saved=%v err=%v", name, saved, err)
 		}
 	}
@@ -242,7 +250,7 @@ func debugOfficialGoProgramOverSSH(t *testing.T, h *harness, p *project, source,
 	var session *debugSession
 	awaitStateWithin(t, h, 2*time.Minute, "Delve to hit the remote Go breakpoint", func() bool {
 		if p.debug.failure != "" {
-			t.Fatalf("remote Delve failed: %s\noutput: %q", p.debug.failure, p.debug.output)
+			t.Fatalf("remote Delve failed: %s\noutput: %q", p.debug.failure, officialGoDebugOutput(p))
 		}
 		session = p.debug.activeSession()
 		return session != nil && p.debug.state == "paused" && len(p.debug.frames) != 0

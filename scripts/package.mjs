@@ -10,7 +10,8 @@
 // regions, built beforehand by scripts/build-backend.mjs into
 // .artifacts/backend-<platform>/: bin/backend, a universal binary, on macOS and
 // bin/backend.exe on Windows, with THIRD_PARTY_LICENSES.txt next to plugin.json.
-// The Windows archives' plugin.json names bin/backend.exe as the backend; all
+// The Windows archives' plugin.json names bin/backend.exe as both the backend
+// and any packaged build provider; all
 // three declare the same version, pluginAPIVersion and requires, as the Store
 // requires. Everything else, Lithe launching the user's own go, gopls and dlv,
 // is the same on every platform. Nothing is downloaded at build or install
@@ -90,6 +91,11 @@ for (const platform of platforms) {
   if (program !== "backend") {
     const forPlatform = JSON.parse(source);
     forPlatform.backend.launch.path = `bin/${program}`;
+    for (const system of forPlatform.buildSystems ?? []) {
+      if (system.provider?.launch?.kind === "packaged" && system.provider.launch.path === BACKEND_PATH) {
+        system.provider.launch.path = `bin/${program}`;
+      }
+    }
     writeFileSync(join(root, "plugin.json"), `${JSON.stringify(forPlatform, null, 2)}\n`);
   }
   const name = `${ASSET_PREFIX}-${manifest.version}-${platform}.zip`;

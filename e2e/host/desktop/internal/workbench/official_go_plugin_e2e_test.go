@@ -251,7 +251,7 @@ func saveGlobalPluginSettings(t *testing.T, h *harness, instance *buildInstance,
 	if err != nil || !result.Committed {
 		t.Fatalf("save the plugin settings: committed=%v err=%v", result.Committed, err)
 	}
-	h.app.applyPluginSettingsEffects(core.PluginSettingsOwner{PluginID: instance.PluginID, Version: instance.Version}, result.Effects)
+	applyOfficialGoEffects(h.app, core.PluginSettingsOwner{PluginID: instance.PluginID, Version: instance.Version}, result.Effects)
 }
 
 // TestOfficialGoPluginBuildsAndServesAModule covers the Go Support archive: the

@@ -4,14 +4,14 @@
 用声明式构建系统接口（`buildSystems`）识别 Go 模块，在构建窗口里列出包，运行 `go build`、`go vet`、
 `go test` 和 `go run`，查看模块依赖；在「运行/调试配置」里新建 Go 构建和 Go 测试配置；用你电脑上的 Delve（`dlv`）调试，
 在「新建项目」里创建 Go 模块。
-这是一个**社区插件**，按插件契约 v0 编写。插件包含一份 `plugin.json`、几份项目模板，和一个只画设置页预览的小后端（Rust 编写）；
+这是一个**社区插件**，按插件契约 v0 编写。插件包含一份 `plugin.json`、几份项目模板，和一个画设置页预览、标记嵌套模块目录的小后端（Rust 编写）；
 gopls、go 和 dlv 仍然用你电脑上的。
 
 > English: Go support for Lithe — code intelligence through your own `gopls`, the Go Modules build system
 > (package model, build, vet, test, run and the module list) through the declarative `buildSystems` contract,
 > Go Build and Go Test run configurations, debugging through your own Delve, and a Go module entry in New Project.
-> The plugin is a `plugin.json`, a few project templates and a small Rust backend that only draws the settings
-> previews; gopls, go and dlv stay your own.
+> The plugin is a `plugin.json`, a few project templates and a small Rust backend that draws the settings
+> previews and marks the directories of nested modules; gopls, go and dlv stay your own.
 
 > **兼容性**：按插件契约 v0（`schemaVersion: 0`、`pluginAPIVersion: 0`）编写，只能装进新版 Lithe 桌面端
 > （`desktop-v*` 预发布），旧版 macOS Lithe 无法安装。1.0.0 的调试需要宿主支持 `tcpAnnounced` 调试适配器
@@ -34,26 +34,51 @@ gopls、go 和 dlv 仍然用你电脑上的。
 > Store 按 `requires` 挡不住它，但它不认识 `settingRegions`，安装或更新到 1.3.0 会失败，需要先把桌面端更新到 0.8.7 或更新版本。
 > 1.3.1 让这两个预览按设置窗口的实际宽度重新排版，窗口宽度变化后跟着重排；这要靠告诉插件视图宽度的桌面端
 > （[1lck/Lithe-IDEA#2191](https://github.com/1lck/Lithe-IDEA/pull/2191)，固定了
-> [Lithe-core-rust#109](https://github.com/Lithe-IDEA/Lithe-core-rust/pull/109) 的 Core），还没有桌面端版本包含它。
+> [Lithe-core-rust#109](https://github.com/Lithe-IDEA/Lithe-core-rust/pull/109) 的 Core），桌面端 0.8.9 起包含它。
 > 桌面端 0.8.7、0.8.8 不发送宽度，1.3.1 在上面按最小设置窗口排版，和 1.3.0 相同，所以 1.3.1 作为正式版本发布。
+> 1.3.2 新增 **Delve executable** 设置，允许选择与项目 Go 版本兼容的本机 Delve 可执行文件，需要支持
+> `debugAdapters[].launch.executableSetting` 的桌面端 0.8.20 或更新版本（[1lck/Lithe-IDEA#2464](https://github.com/1lck/Lithe-IDEA/pull/2464)，
+> 固定了 [Lithe-core-rust#207](https://github.com/Lithe-IDEA/Lithe-core-rust/pull/207) 的 Core）。
+> 1.3.2 作为正式版本发布并收录到 Lithe Store；较早的桌面端不认识该字段，会拒绝安装 1.3.2 并继续使用 1.3.1。
+> 1.4.0（实验）把工作区里嵌套 Go 模块的目录标成源代码目录，并在识别模块时默认跳过 `testdata/`、`vendor/` 和 `_*/`。
+> 它需要桌面端 0.8.21 或更新版本：目录标记来自 [1lck/Lithe-IDEA#2480](https://github.com/1lck/Lithe-IDEA/pull/2480)
+> （固定了 [Lithe-core-rust#215](https://github.com/Lithe-IDEA/Lithe-core-rust/pull/215) 的 Core），默认忽略规则用的是
+> [Lithe-core-rust#218](https://github.com/Lithe-IDEA/Lithe-core-rust/pull/218) 的 `detection.ignoredPaths`。
+> 较早的桌面端不认识新增的 `workspace.directoryMarks` 权限和 `detection.ignoredPaths`，会拒绝安装 1.4.0 并继续使用 1.3.2。
+> 1.4.0 先作为预发布版本发布，桌面端 0.8.21 发布后改为正式版本，由 Lithe Store 自动追踪收录。
+> 1.5.0 把 Go 测试结果送进 Lithe 的测试窗口：编辑器里 `Test` 函数的 ▶ 走宿主的原生测试运行，结果按套件分组，
+> 失败用例带断言输出和源码行，运行结束后 ▶ 换成通过、失败或跳过的图标。它需要桌面端 0.8.24 或更新版本
+> （[1lck/Lithe-IDEA#2544](https://github.com/1lck/Lithe-IDEA/pull/2544) 的 `tests/start` 和 `buildProviders`）；
+> 较早的桌面端不认识新增的 `tests.start` 权限和 `buildProviders` 能力要求，会拒绝安装 1.5.0 并继续使用 1.4.0。
+> 桌面端 0.8.24 已经发布，1.5.0 作为正式版本发布，由 Lithe Store 自动追踪收录。
+
+## 当前文件与单个函数/测试运行
+
+Go 的 `main` 在当前文件所在目录执行 `go run .`，保留同包文件依赖；测试文件提供整个文件和单个 `Test`、`Benchmark`、`Fuzz` 入口。
+
+点击前重新读取文档、校验路径和版本，保存成功后才启动；rerun 会重新验证当前声明。工作区相对路径统一使用 `/`，拒绝绝对路径、盘符、反斜杠、`.`、`..` 与控制字符。gutter 使用宿主选择的 Go 工具；旧的 Go executable 绝对路径覆盖设置只作用于原有构建流程，不覆盖新 gutter 入口。
+
+2026-11-30，Windows 11 x64 的真实运行、精确单测试、陈旧版本、保存失败、rerun 和不安全路径回归通过。截图由固定 Viva 无头宿主生成，覆盖明暗主题、中英文及 before/after/hover，见 [截图目录](docs/assets/current-file-runs/)。macOS 原生窗口仍待 CI/实机复验。后端构建工具链固定 Rust 1.100.0。
 
 ## 功能
 
 | 功能 | 说明 |
 | --- | --- |
 | 代码智能 | 补全、跳转定义、悬停、诊断、格式化，由 `gopls` 提供 |
-| 识别模块 | 含 `go.mod` 的目录是构建根；`go list -json ./...` 的结果组成模块和包 |
+| 识别模块 | 含 `go.mod` 的目录是构建根。默认跳过 `testdata/`、`vendor/` 和 `_*/`，可在 Build 忽略路径里用 `!testdata/` 恢复对应目录。`go list -json ./...` 的结果组成模块和包 |
 | 构建 | Build（`go build ./...`）作用于模块；Vet（`go vet`）可作用于模块或单个包 |
 | 运行 | 每个 `main` 包在构建窗口里有「运行 <包名>」按钮，执行 `go run <导入路径>`，输出显示在构建输出里 |
-| 测试 | `go test` 作用于模块或单个包，可用 `-run` 只跑一个测试；输出显示在构建输出里，插件不提供测试报告文件 |
+| 测试 | 插件后端执行 `go test -json`，作用于模块、单个包或单个测试，结果按套件显示在测试窗口，失败用例带断言输出和源码行，可重新运行整次或单个用例（1.5.0 起，需要桌面端 0.8.24）。编辑器里 `Test` 函数的 ▶ 也走测试窗口，运行后显示通过、失败或跳过；见 [docs/feature-matrix.md](docs/feature-matrix.md#go-native-tests) |
 | 运行配置 | 「运行/调试配置」的「+」里有 Go 构建（`go run` 一个软件包、文件或目录）和 Go 测试（`go test` 一个软件包或目录，可按模式过滤），可存为项目文件、允许多个实例，见下文“运行配置” |
 | 诊断 | 把 `文件:行:列: 消息` 形式的编译输出显示为问题 |
 | 依赖 | `go list -m -json all` 列出模块依赖（含版本和是否间接依赖） |
 | 同步 | `go.mod`、`go.sum`、`go.work` 变化后重新读取模块 |
+| 模块目录（实验） | 打开工作区时找出根目录以下各层的 `go.mod`，把每个嵌套模块的目录在项目树里标成源代码目录；根目录本身的模块、`vendor`、`testdata` 和以 `.`、`_` 开头的目录不标。只在打开或关闭项目时重新查找，之后新建的 `go.mod` 下次打开项目才标上；只处理本地、单根的工作区。见 [docs/feature-matrix.md](docs/feature-matrix.md#go-module-directory-marks) |
 | 调试 | 「调试」窗口里选 Go (Delve)，调试当前打开的 `.go` 文件所在的包：断点、单步、调用栈、变量和表达式求值，程序输出显示在调试控制台 |
 | 新建项目 | 「新建项目」里的 Go：选择 GOROOT，生成 `go.mod`、`.gitignore`，可选生成示例 `main.go`；模块路径默认是小写的项目名，Go 版本默认是所选 Go 的版本 |
 | 工具链 | 在常见位置找到电脑上的 Go 安装；项目可以固定用其中一个构建和运行 |
 | 设置预览 | Go 语言设置页顶部的预览画出悬停文档、参数占位符、gofumpt 格式化和 Staticcheck 分析在编辑器里的效果；Go 构建系统页画出 Lithe 查找 go 的顺序和当前用的是哪一步。改了还没应用的选项会先在预览里显示，并标出“含未应用的修改” |
+
 
 ## 设置和构建选项
 
@@ -62,6 +87,7 @@ gopls、go 和 dlv 仍然用你电脑上的。
 | 设置 | 生效方式 | 说明 |
 | --- | --- | --- |
 | Go executable | 重新读取模块 | 读取模块、构建、检查、测试和运行用的 `go`。留空时使用「工具链」选出的 Go（见下）。也显示在「构建、执行、部署 › Go Modules」页 |
+| Delve executable | 下次启动调试 | 选择与项目 Go 版本兼容的本机 Delve 可执行文件。留空时先查找 `PATH`，再查找插件记录的安装目录。 |
 | Staticcheck analyses | 立即 | 让 gopls 额外报告 staticcheck 的检查结果；大模块上更耗 CPU 和内存 |
 | Format with gofumpt | 立即 | 格式化时使用 gofumpt 的更严格规则 |
 | Parameter placeholders in completion | 立即 | 补全函数调用时插入参数占位符 |
@@ -97,6 +123,10 @@ gopls、go 和 dlv 仍然用你电脑上的。
 
 打开「调试」窗口，适配器选 **Go (Delve)**，打开要调试的 `.go` 文件，在行号旁设好断点后点「开始」。
 
+Delve 提示 Go 版本不兼容时，可在「设置 → 插件 → Go Support → 设置」明确选择兼容的 **Delve executable**。
+这个设置对本机的 Go 调试生效，Delve 仍会检查 Go 版本。此设置需要支持 `debugAdapters[].launch.executableSetting`
+的桌面宿主。较早的宿主会拒绝包含该字段的插件包，可继续使用 Go Support 1.3.1 的已发布包。
+
 - 调试的是当前文件所在的包：Delve 在这个包的目录里构建它，再在断点处停下。所以要调试 `cmd/server` 的程序，
   打开 `cmd/server` 里的任意文件即可。
 - 打开的文件夹里可以并排放好几个项目，根目录不需要 `go.mod`：Delve 从包所在的目录往上找它所属的模块。
@@ -109,6 +139,8 @@ gopls、go 和 dlv 仍然用你电脑上的。
 - 目前只支持启动调试（launch），不支持附加到运行中的进程，也不支持调试测试。
 
 ## 运行配置
+
+运行已保存的 Go 构建或 Go 测试配置时，Lithe 需要一个已识别的 Go Modules 实例。例如，仓库里唯一的模块是 `testdata/fixture/go.mod` 时，在构建窗口打开「忽略路径」，另起一行加上 `!testdata/` 并保存。等 `testdata/fixture` 出现在 Go Modules 列表后，即可再次运行原配置。
 
 打开「运行/调试配置」，点「+」，选 **Go 构建** 或 **Go 测试**。名称、存为项目文件、允许多个实例、程序参数、
 工作目录、环境变量和启动前步骤由 Lithe 统一提供，下面是插件自己的字段：
@@ -162,7 +194,7 @@ GOROOT 只能选 Go 1.21 或更新的版本；选了更旧的版本时表单会�
 | `dlv`（Delve，需要有 `dlv dap` 命令，已用 1.27.2 验证） | 调试 | 先找在 Lithe 里安装时记下的目录，再找 `PATH` 里的 `dlv`；Delve 构建程序时用 `PATH` 里的 `go` |
 
 安装插件时 Lithe 会列出这些程序和插件需要的权限（启动语言服务器、运行构建命令、启动调试器、创建项目、
-安装插件所需的命令行工具），确认后才会安装。
+安装插件所需的命令行工具；1.4.0 起还有读取工作区列表、按文件名搜索工作区和标记目录，用来找嵌套模块；1.5.0 起还有从编辑器启动原生测试运行），确认后才会安装。
 
 `go` 需要自己安装，例如 `brew install go`。gopls 和 dlv 可以在 Lithe 里装：
 
@@ -226,7 +258,7 @@ Delve 也由 Lithe 启动：每次调试的适配器启动结果（解析、启�
 
 ## 本地打包
 
-先构建画设置预览的后端，需要 Rust 工具链和对应的 target（`rustup target add`）：macOS 上构建 darwin（Apple Silicon 和 Intel
+先构建画设置预览的后端，需要 Rust 1.100.0 工具链和对应的 target（`rustup target add`）：macOS 上构建 darwin（Apple Silicon 和 Intel
 合成一个通用二进制并做 ad-hoc 签名），Windows 上构建 windows-x64 和 windows-arm64。再用 Node.js 22+ 和 `zip`（macOS 或 Linux）打包：
 
 ```bash
@@ -265,7 +297,9 @@ CI 在 macOS、Windows x64 和 Windows ARM64 上跑这个脚本，Windows 上测
 ```bash
 node scripts/build-backend.mjs darwin
 node scripts/package.mjs --platforms darwin
-LITHE_TEST_GO_PLUGIN_ARCHIVE="$PWD/dist/go-support-1.3.1-darwin.zip" node scripts/e2e-host.mjs
+version=$(node -p "require('./io.github.lithe-idea.go-support/plugin.json').version")
+export LITHE_TEST_GO_PLUGIN_ARCHIVE="$PWD/dist/go-support-$version-darwin.zip"
+node scripts/e2e-host.mjs
 ```
 
 插件包路径要写绝对路径。脚本把固定版本的宿主（只取 `desktop/` 和 `scripts/`）检出到 `.artifacts/lithe-host`，
@@ -273,7 +307,11 @@ LITHE_TEST_GO_PLUGIN_ARCHIVE="$PWD/dist/go-support-1.3.1-darwin.zip" node script
 Rust Core，`LITHE_CORE_RUST_DIR` 可以指向本地的 Core 检出。`--ref <分支或 commit>` 换一个宿主版本试跑，
 `--run <正则>` 只跑部分测试。测试用的是宿主内部的测试工具，升级 `lithe-host.json` 的 `revision` 时可能要同步修改测试。
 
-远程测试需要支持远程插件的宿主版本，以及登录环境里有 `go`、`gopls` 和 `dlv` 的一次性 Linux SSH 目标。使用与客户端平台匹配的插件包和该宿主的 `scripts/desktop/build-remote-server.sh` 生成的服务产物。Windows 上用 Git Bash 启动测试，插件包和路径按 Windows 客户端填写。
+复测 Go 1.22.12 的兼容性时，将 Delve 1.27.2 放在 `PATH`，设置
+`LITHE_TEST_COMPATIBLE_DELVE` 为 Delve 1.23.1 的绝对路径，再用支持该设置的宿主运行
+`--run '^TestOfficialGoPluginDebugsWithConfiguredDelve$'`。测试使用同一个 Go 模块先验证版本错误，再通过插件设置选择兼容版并验证断点。
+
+远程测试需要支持远程插件的宿主版本，以及登录环境里有 `go`、`gopls` 和 `dlv` 的一次性 Linux SSH 目标。设置上面的 `LITHE_TEST_GO_PLUGIN_ARCHIVE`，使用与客户端平台匹配的插件包和该宿主的 `scripts/desktop/build-remote-server.sh` 生成的服务产物。Windows 上用 Git Bash 启动测试，插件包和路径按 Windows 客户端填写。
 
 ```bash
 LITHE_TEST_GO_SSH_HOST=my-linux-test-host \
@@ -304,9 +342,15 @@ Lithe 主仓库的功能矩阵不收录插件能力，改动插件行为时在�
 3. `Release` 工作流会核对标签与版本一致、打包并发布 Release（说明里附 SHA-256 和
    `docs/releases/v<版本>.md`）。`release.yml` 里 `PRERELEASE_TAGS` 列出的版本会标为预发布版本：
    目前是只能装进新版桌面端的 `v0.0.1` 和依赖宿主 #1954、#1964、#1971 的 `v1.0.0`；
-   `v1.0.1`、`v1.1.0`、`v1.2.0`、`v1.3.0` 和 `v1.3.1` 是正式版本。
+   `v1.0.1`、`v1.1.0`、`v1.2.0`、`v1.3.0`、`v1.3.1`、`v1.3.2`、`v1.4.0` 和 `v1.5.0` 是正式版本。
    `v1.2.0` 和 `v1.3.0` 先以预发布发布，桌面端 0.8.7 带上它们依赖的 #2169 和 #2183 后改为正式版本；
-   `v1.3.1` 的宽度排版要靠还没发布的 #2191，但不发宽度的桌面端上退回 1.3.0 的排版，所以直接作为正式版本发布。
+   `v1.3.1` 的宽度排版要靠当时还没发布的 #2191（桌面端 0.8.9 起包含），但不发宽度的桌面端上退回 1.3.0 的排版，所以直接作为正式版本发布；
+   `v1.3.2` 依赖支持 `debugAdapters[].launch.executableSetting` 的桌面端 0.8.20（#2464），作为正式版本发布，
+   较早的桌面端会拒绝安装该字段并留在 `1.3.1`；
+   实验版本 `v1.4.0` 需要桌面端 0.8.21（宿主 #2480 的 `workspace.directoryMarks` 权限和 Core #218 的 `detection.ignoredPaths`，
+   较早的桌面端会拒绝安装并留在 `1.3.2`），先以预发布发布，桌面端 0.8.21 发布后改为正式版本；
+   `v1.5.0` 需要桌面端 0.8.24（宿主 #2544 的 `tests.start` 权限和 `buildProviders`），0.8.24 已发布，直接作为正式版本发布，
+   较早的桌面端会拒绝安装并留在 `1.4.0`。
 4. Lithe Store 的自动追踪会发现稳定版本并开合并请求，合并后用户即可在 Lithe 中更新。自动追踪会跳过预发布版本；
    需要收录时在 Store 中手工提交条目，并使用已发布 ZIP 的实际 SHA-256。
 

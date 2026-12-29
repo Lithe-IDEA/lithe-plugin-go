@@ -33,7 +33,19 @@ for (const archive of archives) {
   test(`${archive.platform}: plugin.json is the source one, launching ${archive.program}`, () => {
     const manifest = JSON.parse(read(archive, "plugin.json"));
     assert.equal(manifest.backend.launch.path, archive.program);
-    assert.deepEqual({ ...manifest, backend: { ...manifest.backend, launch: { ...manifest.backend.launch, path: source.backend.launch.path } } }, source);
+    const normalized = {
+      ...manifest,
+      backend: { ...manifest.backend, launch: { ...manifest.backend.launch, path: source.backend.launch.path } },
+      buildSystems: (manifest.buildSystems ?? []).map((system, index) => {
+        const expected = source.buildSystems?.[index]?.provider?.launch;
+        if (system.provider?.launch?.kind === "packaged" && expected?.kind === "packaged") {
+          assert.equal(system.provider.launch.path, archive.program);
+          return { ...system, provider: { ...system.provider, launch: { ...system.provider.launch, path: expected.path } } };
+        }
+        return system;
+      }),
+    };
+    assert.deepEqual(normalized, source);
   });
 
   test(`${archive.platform}: the backend is an executable for the platform, with its notices`, () => {

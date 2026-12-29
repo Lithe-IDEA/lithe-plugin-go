@@ -16,20 +16,41 @@
 只有按“验证方法”完整走过一遍，并写明日期、插件版本和宿主版本，才能标 `verified`。
 自动化测试的结果写在“最近验证”里，不能代替验收。
 
+## 依赖提供者验收
+
+`backend/src/dependencies.rs` 实现并测试两个 workspace 导出。以 `module example.org/app`、`require golang.org/x/text v0.22.0` 为根清单，在子模块加 `// indirect`，确认能分组，修改版本后旧 lookup 失效。仅接受 `dev.lithe.dependencies` 调用。`workspace.files.read` 读取磁盘 go.mod 和工作区内祖先 go.work；最多 32 份模块清单、256 行，每文件 128 KiB。不解析完整 Go 构建图。`network.request` 仅在确认后查精确白名单中的一个公开模块，使用 Go proxy 的版本列表；非白名单和 replace 不应发请求。无官方原文时不返回 release。SDK 对枚举关闭成功日志，截断报 `go.dependencies.partial`；查询正常返回由 SDK 记录成功，调用失败由 SDK 记录错误，无重试或原生日志。新增 semver、sha2 由 `backend/Cargo.lock` 锁定，随打包脚本汇总许可证。
+
+### 按需查询的来源与降级（macOS / Windows：实现，宿主联调待验）
+
+`dependencies.update` 从入口起共用 6 秒预算，计入重新扫描和检查祖先 go.work 的时间。只通过当前工作区 SDK `network.request` 发 GET，每次最多 128 KiB；列表最多 3500 ms，第二次最多 2500 ms，按剩余时间缩短，预留 200 ms，剩余可用时间不足 250 ms 不发请求。同步宿主调用的中断依赖宿主超时和取消。没有重试，不读取项目指定的 URL。
+
+1. `https://proxy.golang.org/{module}/@v/list`：仅 `github.com/google/uuid`、`github.com/stretchr/testify` 和 `golang.org/x/` 下的 `text`、`net`、`sys`、`crypto`、`mod`、`sync`、`tools`、`time`、`term`。只比较 v0/v1 的完整稳定版本。`candidates` 只列高于当前版本的 `latest`，以及存在且不同的当前主次版本最高补丁 `sameMinor`，来源均为列表。不是推荐，`suggested` 保持为空，直接和间接依赖仍分别为 `review` / `parent`。
+2. 仅有升级时，对 `latest` 追加一次请求，不查第二个候选：
+   - `https://api.github.com/repos/{repo}/releases/tags/{tag}`，`repo` 固定为 `google/uuid` 或 `stretchr/testify`。只接受同 tag、`html_url` 精确为 `https://github.com/{repo}/releases/tag/{tag}`、明确非草稿非预发布的响应。只摘录正文中最多三行可读原文，不翻译；`release.recommendation` 为空。仅明确的 `Breaking change:`、`BREAKING CHANGE:`、`Fix:`、`Bug fix:`、`Feature:`、`Security fix:` 标签可生成 `changes`，复用原文与发布页，不推断影响范围、不生成 `advisories`。
+   - 上述 x 模块使用 `https://proxy.golang.org/{module}/@v/{tag}.mod`，模块名一致且有唯一可识别的 `go` 指令才显示 `compatibility.minimumRuntime`（如 `Go 1.24.0`）。版本来自请求地址，文件本身不含自身版本号。`toolchain` 不是最低版本，不读取提交信息。
+
+第二次请求失败、限流、缺原文或证据不符时保留版本与候选，SDK 请求错误记 `go.dependencies.metadataUnavailable`；取消仍中止。离线运行 `cd backend && cargo test --locked dependencies::tests`，使用固定模拟响应验证原文摘录、错配、缺失、无降级候选及预算；不能替代实际宿主权限、网络与界面验收。
+
 ## 总览
 
 | ID | 能力 | macOS | Windows | 最近验证 |
 | --- | --- | --- | --- | --- |
+| `go-dependencies-inventory` | API-35 v1 本地单根、多模块 go.mod 直接与间接声明 | partial / pending | partial / pending | 2026-12-21 1.6.0 macOS arm64 Rust 单测、成品模拟 RPC 通过；未验真实宿主 |
+| `go-dependencies-update` | API-35 v1 确认后单项稳定版本查询 | partial / pending | partial / pending | 2026-12-21 1.6.0 macOS arm64 模拟 RPC 确认前零请求、确认后单次请求；未验真实网络 |
 | `go-support-plugin` | gopls 代码智能、Go Modules 构建、运行与 `go test` | implemented / pending | implemented / pending | 2026-11-15 macOS 宿主端到端测试通过；Windows ARM64、x64 [原生 CI 通过](https://github.com/Lithe-IDEA/lithe-plugin-go/actions/runs/43728078241) |
 | `go-debug-delve` | 用用户的 Delve 调试 Go 包 | implemented / pending | partial / pending | 2026-11-15 macOS 宿主端到端测试通过；Windows x64 [原生 CI 通过](https://github.com/Lithe-IDEA/lithe-plugin-go/actions/runs/43728078241)；Windows ARM64 上 Delve 不支持 |
 | `go-remote-ssh` | 在 Linux SSH 工作区运行 Go、gopls 和 Delve | implemented / pending | implemented / pending | 2026-11-21，macOS arm64 和 Windows x64 客户端的真实 SSH 端到端测试通过 |
 | `go-run-configuration-types` | 「运行/调试配置」里的 Go 构建和 Go 测试 | implemented / pending | implemented / pending | 2026-11-19 macOS 宿主端到端测试通过（桌面端 0.8.8，宿主 d87f114）；Windows 只有命令层面的 `scripts/test.mjs` |
 | `go-settings-previews` | Go 语言设置页和 Go 构建系统页里插件自己画的预览 | implemented / pending | implemented / pending | 2026-11-19 macOS 宿主端到端测试通过（本地 1.3.1 包，宿主 312a9c63a，即 1lck/Lithe-IDEA#2191 的分支提交）；Windows 后端只在 CI 构建，没有在 Windows 版 Lithe 里运行过 |
+| `go-module-directory-marks` | 实验：把仓库里嵌套 Go 模块的目录标成源代码根目录 | implemented / pending | implemented / pending | 2026-11-28 macOS 宿主端到端测试通过（本地 1.4.0 包，宿主 fe8d10e18，即 1lck/Lithe-IDEA#2480 的分支提交）；Windows 后端只在 CI 构建，没有在 Windows 版 Lithe 里运行过 |
+| `go-native-tests` | Go 测试结果进测试窗口，编辑器 ▶ 走原生测试运行并显示结果图标 | implemented / pending | implemented / pending | 2026-12-02 只有本地自动化：`cargo test`、`scripts/run/actions.mjs`（假宿主 + 真实 `go test` 的 provider 进程）、`scripts/test.mjs`；没有在 Lithe 窗口里运行过 |
 | `go-project-generator` | 「新建项目」里的 Go 模块，GOROOT 选择和 Go 版本默认值 | implemented / pending | implemented / pending | 2026-11-15 macOS 宿主集成测试通过；Windows ARM64、x64 [原生 CI 通过](https://github.com/Lithe-IDEA/lithe-plugin-go/actions/runs/43728078241)（模板生成的模块能构建和测试） |
 
 ## go-support-plugin
 
-**能力**：用用户自己的 `gopls` 提供代码智能，缺少 gopls 时可以在插件详情的能力卡片上安装；用声明式 `buildSystems` 识别 Go 模块，在构建窗口里列出包，
+2026-11-28 在 Windows x64 用本插件清单调用 [Core #218](https://github.com/Lithe-IDEA/Lithe-core-rust/pull/218) 的构建检测。六个含 `go.mod` 的目录默认只识别根目录、`tools` 和 `services/api`。工作区加上 `!testdata/` 后，恢复识别 `testdata/fixture`，共四个。此检查覆盖实例识别，桌面同步和设置界面仍待验收。
+
+**能力**：用用户自己的 `gopls` 提供代码智能，缺少 gopls 时可以在插件详情的能力卡片上安装；用声明式 `buildSystems` 识别 Go 模块。默认跳过 `testdata/`、`vendor/` 和 `_*/`。工作区可用 `!testdata/` 恢复对应目录。插件在构建窗口里列出包，
 运行 `go build`、`go vet`、`go test` 和 `go run`，列出模块依赖；插件设置调整 `go` 路径和 gopls 选项；
 `indexingExclusions` 让宿主把排除在索引之外的目录写进 gopls 的 `directoryFilters`。
 没有设置 `go` 路径时，构建用 `toolDefinitions` 里的 `go` 工具定义解析 Go：项目固定的 Go、全局默认、`GOROOT`、
@@ -88,7 +109,8 @@ gofumpt 设置立即生效，以及工作流结束后安装目录逐字节不变
 
 ## go-debug-delve
 
-**能力**：「调试」窗口里的 Go (Delve) 适配器。Lithe 启动在 Lithe 里安装时记下的或用户 `PATH` 里的 `dlv dap`，读到 Delve 在标准输出打印的
+**能力**：「调试」窗口里的 Go (Delve) 适配器。用户可以在 Go Support 插件设置里指定本机 Delve 程序，下次启动调试时读取。
+留空时，Lithe 先在 `PATH` 中查找 `dlv`，再查找插件记录的安装目录。显式路径无效时调试启动失败。Lithe 启动 Delve 后，读到标准输出打印的
 `DAP server listening at: <地址>` 后连接这个本机地址；在当前文件所在的包目录里构建并调试这个包（`dlvCwd` 和 `env.PWD` 绑定到 `target.directory`，`program` 是 `.`），
 程序的工作目录也是包目录（`cwd` 绑定到 `target.directory`，不再是调试引擎默认的工作区根目录）。打开的文件夹根目录不需要 `go.mod`，可以并排放多个模块；没有 `go.mod` 的目录以
 `GO111MODULE=auto` 构建目录里的全部文件。支持断点、单步、调用栈、变量和表达式求值，程序输出显示在调试控制台，程序结束后会话自动结束。
@@ -194,6 +216,46 @@ Core `0a15a98`），Go 1.27.4。`node scripts/e2e-host.mjs` 的三个 workbench 
 6. 在构建选项里设 Build Tags 后运行两种配置，命令带上 `-tags`。
 7. 整个过程中插件安装目录不被写入。
 
+## go-native-tests
+
+**能力**（1.5.0 起）：Go 构建系统的测试由插件后端以 build provider（`backend --build-provider`）执行 `go test -json`，
+把 test2json 事件换成 `litheTestResults` 交给 Core，测试窗口按软件包分组显示 passed、failed、error、skipped，
+失败用例带去掉框架行的输出和第一个 `文件.go:行号:` 位置。作用范围：整个工作区（`./...`）、一个模块实例（`./<目录>/...`）、
+一个软件包（导入路径），可按套件和用例过滤，用例按 `/` 分层精确匹配。
+编辑器 `Test` 函数的 ▶ 在宿主支持 `lithe/host/tests/start` 时走 API-29：从文件向上找最近的 `go.mod`，
+以模块导入路径为套件、函数名为用例启动原生测试运行；`onFinish` 回调 `go.testsFinished` 分页读 `tests/results`，
+记下顶层测试的状态，返回同一软件包里打开的测试文件让宿主重新收集 ▶ 图标（宿主 `actionIcons` 里有的
+`test-passed`、`test-failed`、`test-skipped` 才用）。宿主没有这个方法，或返回 notFound、preconditionFailed（例如模块没被识别）时退回 `run/start`。
+
+**证据**：
+
+- `io.github.lithe-idea.go-support/plugin.json`：`requires.buildProviders: 0`、权限 `tests.start`、
+  `buildSystems[0].provider`（`executesProjectCode`、`mayUseNetwork`）和 `test.source: "provider"`。
+- `backend/src/go_test.rs`：请求解析、参数拼装、事件解析与报告上限；`backend/src/markers.rs`：图标状态；
+  `backend/src/run.rs`：▶ 走 `tests/start` 与回退。`cargo test` 覆盖这些逻辑。
+- `scripts/run/actions.mjs`：假宿主检查 ▶ 发出的 `tests/start` 参数、运行结束后的图标和要重画的文档；
+  再启动真实的 provider 进程跑 `go test`，检查精确用例、失败消息与源码行、拒绝模块外的软件包。
+- `scripts/test.mjs`：清单的 provider 声明和真实的 `go test -json -run ^TestGreet$`。
+
+**依赖的宿主能力**：`tests/start`、`tests/results`、`buildProviders` 和 `tests.start` 权限（1lck/Lithe-IDEA#2544），
+桌面端 0.8.24 起包含。较早的 Core 不认识新权限和能力要求，装不上 1.5.0，继续用 1.4.0。
+
+**限制**：
+
+- 只有 `Test` 函数走测试窗口；`main`、整个文件、`Benchmark`、`Fuzz` 仍走运行窗口。
+- 一次最多报告 10,000 个用例，失败消息共 4 MiB、每条约 64 KiB；超过 1 MiB 的单行事件不解析；构建输出最多约 32 MiB。
+  超出时记降级 `go.test.reportTruncated` 或 `go.test.outputTruncated`。
+- 图标状态只在这次后端运行里有效；子测试与所属函数共用一个 ▶。
+
+**日志**：`lithe/build/test` 成功由 SDK 记 INFO；请求不合法、选择器不支持、找不到 `go.mod`、没有工作区、启动 go 失败记 ERROR
+（`go.test.invalidRequest`、`go.test.unsupportedSelector`、`go.test.noModule`、`go.test.noWorkspace`、`go.startFailed`）；
+截断记 WARN 降级；`go.runAction`、`go.testsFinished` 失败由 SDK 记 ERROR；用户取消不记。
+
+**验证方法**：在 Lithe 0.8.24 打开有多个软件包的 Go 模块，点 `Test` 函数的 ▶，确认测试窗口出现该用例、失败用例显示消息并能跳到源码行、
+▶ 换成对应图标；在测试窗口重新运行单个用例和整次运行；在构建窗口对模块运行测试。macOS 和 Windows 各走一遍。
+
+**最近验证**：2026-12-02，只有上面的本地自动化，未按验证方法验收。
+
 ## go-project-generator
 
 **能力**：「新建项目」对话框里的 Go。GOROOT 下拉列出 `go` 工具定义在电脑上找到的 Go，默认是版本最新的一个，
@@ -277,7 +339,7 @@ Core 6477e9a），Homebrew 的 Go 1.27.4。在宿主检出里运行 `internal/pr
   不写 `pan` 并声明 `resize`；再以 760 的宽度发 `resize`，检查按新宽度重画且草稿标记仍在。
 
 **依赖的宿主能力**：插件视图和设置区域（1lck/Lithe-IDEA#2183，Core Lithe-core-rust#104），桌面端 0.8.7 起包含。桌面端 0.8.6 同样支持 `ui` 0 和 `backend` 0，Store 按 `requires` 挡不住它，但它不认识 `settingRegions`，装 1.3.0 及更新版本会失败。
-按宽度排版和 `resize` 需要视图事件带 `width` 的宿主（1lck/Lithe-IDEA#2191，固定 Core Lithe-core-rust#109），还没有桌面端版本包含：
+按宽度排版和 `resize` 需要视图事件带 `width` 的宿主（1lck/Lithe-IDEA#2191，固定 Core Lithe-core-rust#109），桌面端 0.8.9 起包含：
 这种宿主量好区域宽度才发 `open`，宽度稳定 400 ms 后给声明了 `resize` 的画布发 `resize`，画布不写 `pan` 时按
 `min(宽/viewBox 宽, 高/viewBox 高)` 从左上角显示整个 viewBox。桌面端 0.8.7、0.8.8 不发宽度，并按“区域宽/viewBox 宽”缩放画布，
 宽窗口里画面跟着放大、下方被画布高度裁掉；1.3.1 在这两个版本上和 1.3.0 相同。
@@ -302,6 +364,58 @@ Core 6477e9a），Homebrew 的 Go 1.27.4。在宿主检出里运行 `internal/pr
    拖宽窗口后步骤卡片跟着变宽，较长的 `go` 路径显示得更多。
 4. 界面语言换成中文，两个预览都显示中文。
 
+## go-module-directory-marks
+
+**能力**（实验，1.4.0 起）：打开工作区时，插件后端经宿主的文件搜索（`workspace/findFiles`）找出根目录以下各层的 `go.mod`，
+用 `workspace/setDirectoryMarks` 把每个嵌套模块所在的目录标成内置角色 `sources`（项目树里显示为「源代码根目录」），一眼能看出哪些目录是独立模块。
+根目录本身的模块不标（宿主不给工作区根目录加标记）；`vendor`、`testdata` 和以 `.`、`_` 开头的目录里的 `go.mod` 不算，
+和 go 命令的规则一致；只有文件名正好是 `go.mod` 才算。SDK 写出初始化应答后在 `on_ready` 中首次查找；宿主的工作区上下文变化（打开或关闭项目）时重新查找，
+模块目录变了才重新发标记，模块全没了就发空列表清掉。标记只在宿主内存里，不写项目文件；关闭项目、停用插件或后端停止后随之消失。
+用户自己在项目树里设的目录类型、颜色、取消的排除和项目共享的目录规则都排在插件标记之上。
+
+**证据**：
+
+- `io.github.lithe-idea.go-support/plugin.json`：权限 `workspace.metadata`（列出打开的工作区）、`workspace.search`（按文件名查找）、
+  `workspace.directoryMarks`（标记目录），激活事件 `onWorkspaceOpen`。
+- `backend/src/modules.rs`：查找、过滤和发标记；`cargo test --locked` 检查嵌套模块的目录被标、根目录和 go 命令跳过的目录不标、
+  只认正好叫 `go.mod` 的文件、目录排序去重，以及只在模块目录变化时才重新发标记。
+- `e2e/host/desktop/internal/workbench/official_go_plugin_module_marks_e2e_test.go`：安装插件包后打开一个有多个模块的仓库，
+  等后端随工作区启动并标出 `tools` 和 `services/api`，检查 Core 把 `tools` 解析成项目树里由插件给出的 `sources`，
+  `vendor`、`testdata`、`_old` 和只有 `go.mod.bak` 的 `docs` 都没有插件标记，关闭项目后插件安装目录不变。不需要 go 或 gopls。
+
+**依赖的宿主能力**：`workspace/setDirectoryMarks` 和 `workspace.directoryMarks` 权限（1lck/Lithe-IDEA#2480，固定 Core Lithe-core-rust#215），
+桌面端 0.8.21 起包含。较早的 Core 校验清单时不认识这个权限，报 `plugin.permission.unknown`，装不上 1.4.0；
+1.4.0 先作为预发布版本发布，桌面端 0.8.21 发布后改为正式版本，由 Lithe Store 自动追踪收录。
+宿主没有这个方法时后端通过 SDK 上报一次 `go.modules.marksUnavailable`，不发标记。
+
+**启动同步（1lck/Lithe-IDEA#2484）**：模块标记和运行操作分别注册就绪回调。每项从读取工作区到应用结果串行执行，避免较旧的查询结果覆盖后来的通知。首次读取失败时上报一次降级，等下次工作区变化时重新读取。
+`scripts/run/actions.mjs` 用真实后端检查首次读取失败只记一次、工作区变化后恢复标记、缺少标记能力时仍注册运行操作。macOS arm64 本地通过，Windows 和 Linux 的本次验证以 CI 为准。
+
+**限制**：
+
+- 只在打开或关闭项目时查找；项目打开后新建、删除的模块，要等下次打开或关闭项目才更新标记。
+- 只处理本地、只有一个根目录的工作区；远程工作区和多根工作区不标。
+- 宿主的文件搜索一共最多返回 200 个结果，超过的 `go.mod` 不标，并记降级 `go.modules.truncated`。
+- 有了 `onWorkspaceOpen`，打开任何工作区（包括不是 Go 的）都会启动插件后端。
+
+**日志**：用户没有授权或上下文已经关闭（`plugin.host.permissionDenied`、`plugin.host.contextExpired`）不记；
+查找失败、发标记失败、结果被截断、一直列不出工作区，分别记降级 `go.modules.searchFailed`、`go.modules.markFailed`、
+`go.modules.truncated`、`go.modules.contextsUnavailable`，Core 把它们以 WARN 记到 `plugins/<插件 ID>/host`。
+
+**最近验证**：2026-11-28，macOS（Apple Silicon），本地构建的 `go-support-1.4.0-darwin.zip`，宿主 `fe8d10e18`
+（1lck/Lithe-IDEA#2480 的分支提交，固定 Core `914fed28`，即 Lithe-core-rust#215 的分支提交）。
+`TestOfficialGoPluginMarksNestedModuleDirectories` 通过；同一次运行里另外四个 workbench 测试和五个 projectgen 测试也通过，
+`TestOfficialGoPluginDebugsWithConfiguredDelve` 因为没有设置 `LITHE_TEST_COMPATIBLE_DELVE` 跳过。没有做手工验收。
+
+**验证方法**（macOS）：
+
+1. 用包含 #2480 的桌面端安装插件包：安装确认列出的权限里有标记目录。
+2. 打开一个根目录有 `go.mod`、子目录 `tools/`、`services/api/` 各有 `go.mod` 的仓库：项目树里 `tools` 和 `services/api` 显示为源代码根目录，根目录不变。
+3. 在 `vendor/`、`testdata/`、`_old/` 下放 `go.mod`，重新打开项目：这些目录不被标记。
+4. 在项目树里把 `tools` 手动标成别的类型：显示你标的类型；取消后恢复插件的标记。
+5. 在「设置 › 插件」里停用 Go Support：标记消失；重新启用并重新打开项目后标记回来。
+6. 打开一个不是 Go 的项目：没有任何目录被标记，插件日志里没有降级。
+
 ## go-remote-ssh
 
 Go Support 安装在桌面客户端。打开受信任的 Linux SSH 工作区后，构建、运行、测试、gopls 与 Delve 使用远端登录环境的工具，诊断和调试栈帧显示在本机编辑器。
@@ -319,7 +433,17 @@ Go Support 安装在桌面客户端。打开受信任的 Linux SSH 工作区后�
 | 真实 go、gopls 流程 | [已通过原生 CI](https://github.com/Lithe-IDEA/lithe-plugin-go/actions/runs/43728078241)（`windows-11-arm`） | [已通过原生 CI](https://github.com/Lithe-IDEA/lithe-plugin-go/actions/runs/43728078241)（`windows-latest`） | `.github/workflows/ci.yml` 的 `commands` 任务跑 `scripts/test.mjs`，`LITHE_TEST_PLUGIN_DIR` 指向解压到带空格路径的 Windows 包 |
 | Delve 调试 | 不支持：Delve 上游没有 windows/arm64 后端，`scripts/test.mjs` 把 dlv 检查记为跳过 | [已通过原生 CI](https://github.com/Lithe-IDEA/lithe-plugin-go/actions/runs/43728078241)（托管安装和 `dlv dap` 端点公告） | 同上 |
 
-包里除了声明资源（清单、模板、图标），只有画设置预览的后端，所以 ARM64 与 x64 各有一份包，只有 `bin/backend.exe` 不同；Go、gopls 和 dlv 仍是用户自己的。
+包里除了声明资源（清单、模板、图标），只有画设置预览、标记嵌套模块目录的后端，所以 ARM64 与 x64 各有一份包，只有 `bin/backend.exe` 不同；Go、gopls 和 dlv 仍是用户自己的。
 Delve 目前不能在 Windows ARM64 上构建，所以那里没有调试；Delve 加入支持后，同一份包不改就能用，测试也会自动改为实际检查。
 `scripts/test.mjs` 按清单逐条运行版本探测、模型和依赖命令、构建、vet、过滤后的测试、`go env` 目录、gopls 和 dlv 的托管安装、
 gopls 的校验参数和 `dlv dap` 的端点公告。这些只是命令层面的自动化测试，不能代替 Lithe 里的验收，验证列保持 `pending`。
+
+## 当前文件与单个函数/测试运行（本次改动）
+
+| 能力 | macOS | Windows | 证据 |
+| --- | --- | --- | --- |
+| 当前文件入口、单函数/测试 gutter、保存与 rerun 校验、相对路径安全 | implemented / pending | implemented / pending | `backend/src/run.rs`、`backend/src/run_targets.rs`、`scripts/run/actions.mjs`、`docs/assets/current-file-runs/` |
+
+2026-11-30，本地开发包在原生 Windows 11 Pro x64 完成真实工具 action 回归和 Viva 无头截图。宿主固定 `4191c1553486247026c767ccd52b5cd9e8f38115`，Core 固定 `d426f018065c950754140295e857bc71b870139f`。已覆盖 main/脚本、精确单测试、保存失败、陈旧文档、声明移除、rerun 和含中文空格路径；没有把组件或无头测试记作完整原生窗口验收。macOS 原生窗口及其他架构仍待 CI/实机验证。
+
+Go 的 `main` 在当前文件所在目录执行 `go run .`，保留同包文件依赖；测试文件提供整个文件和单个 `Test`、`Benchmark`、`Fuzz` 入口。 gutter 使用宿主选择的 Go 工具；旧的 Go executable 绝对路径覆盖设置只作用于原有构建流程，不覆盖新 gutter 入口。

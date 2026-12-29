@@ -2,7 +2,8 @@
 // Runs the commands plugin.json declares with the real go, the way Lithe runs
 // them, on a module rendered from the project templates under a path with a
 // space: the version probe, the model and dependency commands (decoded as JSON
-// streams), the build, vet and filtered test tasks, the Go Build and Go Test
+// streams), the build and vet tasks, the build provider's test declaration and the
+// go test -json run it makes for one case, the Go Build and Go Test
 // run configuration types with their fields filled in, the directories the
 // command installers read from `go env`, and the managed installs of gopls and
 // dlv into a GOBIN of their own. The installed programs are then found the
@@ -34,12 +35,10 @@ const exe = process.platform === "win32" ? ".exe" : "";
 const COMMAND_TIMEOUT_MS = 10 * 60_000;
 
 /** Expands a declared argument list: no option has a value, conditions as given. */
-function expand(list, { target, testCase } = {}) {
+function expand(list, { target } = {}) {
   const conditions = {
     targetSelected: target !== undefined,
     noTargetSelected: target === undefined,
-    caseSelected: testCase !== undefined,
-    noCaseSelected: testCase === undefined,
   };
   return list.flatMap((item) => {
     const value = typeof item === "string" ? item : item.value;
@@ -47,8 +46,7 @@ function expand(list, { target, testCase } = {}) {
     if (!when.every((condition) => conditions[condition])) return [];
     if (/^\$\{optionArguments(:[A-Za-z]+)?\}$/.test(value)) return [];
     return [value
-      .replaceAll("${target.name}", target ?? "")
-      .replaceAll("${test.case:regex}", (testCase ?? "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))];
+      .replaceAll("${target.name}", target ?? "")];
   });
 }
 
@@ -169,9 +167,17 @@ try {
     run(go, expand(task("vet"), { target: "lithe-demo/greet" }), { cwd: root });
   });
 
-  await check("a filtered test run runs only the selected case", () => {
-    const output = run(go, expand(buildSystem.test.arguments, { target: "lithe-demo/greet", testCase: "TestGreet" }), { cwd: root });
-    assert.match(output, /^ok\s+lithe-demo\/greet/m);
+  await check("tests run through the build provider, which runs one exact case with go test -json", () => {
+    // The provider's own run is covered against a real module by scripts/run/actions.mjs;
+    // here the declaration and the command it runs for one case.
+    assert.equal(buildSystem.test.source, "provider");
+    assert.deepEqual(buildSystem.test.arguments, []);
+    assert.deepEqual(buildSystem.test.results, { decoder: "provider" });
+    assert.deepEqual(buildSystem.provider.arguments, ["--build-provider"]);
+    assert.equal(buildSystem.provider.launch.path, manifest.backend.launch.path);
+    const output = run(go, ["test", "-json", "-count=1", "-run", "^TestGreet$", "lithe-demo/greet"], { cwd: root });
+    const events = jsonStream(output);
+    assert.ok(events.some((event) => event.Action === "pass" && event.Test === "TestGreet"));
   });
 
   const runType = (id) => buildSystem.runConfigurationTypes.find((entry) => entry.id === id);
