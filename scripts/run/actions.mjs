@@ -1,7 +1,7 @@
 // Integration test: the real backend plans runs; the real language tool executes
 // those plans in paths containing spaces and Unicode. A test function starts as a
 // native test run (tests/start) where the host offers one and as a Run session
-// otherwise; the same binary as the build provider runs go test -json and answers
+// otherwise; the workspace's build provider runs go test -json and answers
 // the Tests window's report. No installed plugin is changed.
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
@@ -77,10 +77,10 @@ function execute(plan) {
   const run=spawnSync(command,plan.process.arguments,{cwd:join(root,plan.process.workingDirectory),env:{...process.env,...plan.process.environment},encoding:'utf8',timeout:60000,maxBuffer:4*1024*1024,windowsHide:true});
   assert.ifError(run.error);assert.equal(run.status,0,run.stdout+run.stderr);return run.stdout+run.stderr;
 }
-/** The same binary as the Go build provider: real go test -json in the module. */
+/** Exercise the separate build provider with a real go test -json in the module. */
 async function providerChecks() {
   const output=[];
-  const provider=new Client(backend,['--build-provider'],{cwd:root,windowsHide:true,notifications:(method,params)=>{if(method==='lithe/build/progress'&&params.output)output.push(params.output);}});
+  const provider=new Client(join(dirname(backend), backend.endsWith('.exe') ? 'build-provider.exe' : 'build-provider'),[],{cwd:root,windowsHide:true,notifications:(method,params)=>{if(method==='lithe/build/progress'&&params.output)output.push(params.output);}});
   const goroot=spawnSync(process.env.GO ?? 'go',['env','GOROOT'],{encoding:'utf8',windowsHide:true}).stdout.trim();
   const executable=join(goroot,'bin',process.platform==='win32'?'go.exe':'go');
   const request=(params,id)=>provider.request('lithe/build/test',{operationID:`test-${id}`,buildSystemID:'go',root:'.',options:{},optionArguments:[],environment:{},userArguments:[],tool:{executable},testResults:true,...params},120000);

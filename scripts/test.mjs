@@ -173,8 +173,9 @@ try {
     assert.equal(buildSystem.test.source, "provider");
     assert.deepEqual(buildSystem.test.arguments, []);
     assert.deepEqual(buildSystem.test.results, { decoder: "provider" });
-    assert.deepEqual(buildSystem.provider.arguments, ["--build-provider"]);
-    assert.equal(buildSystem.provider.launch.path, manifest.backend.launch.path);
+    assert.deepEqual(buildSystem.provider.arguments, []);
+    assert.equal(buildSystem.provider.launch.path, manifest.backend.launch.path.replace(/backend(\.exe)?$/, "build-provider$1"));
+    assert.notEqual(buildSystem.provider.launch.path, manifest.backend.launch.path);
     const output = run(go, ["test", "-json", "-count=1", "-run", "^TestGreet$", "lithe-demo/greet"], { cwd: root });
     const events = jsonStream(output);
     assert.ok(events.some((event) => event.Action === "pass" && event.Test === "TestGreet"));

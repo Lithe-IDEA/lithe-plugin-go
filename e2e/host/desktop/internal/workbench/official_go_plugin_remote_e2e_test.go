@@ -3,8 +3,14 @@
 package workbench
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"path"
 	"path/filepath"
@@ -15,6 +21,10 @@ import (
 
 	"github.com/1lck/Lithe-IDEA/desktop/internal/core"
 	"github.com/1lck/Lithe-IDEA/desktop/internal/i18n"
+	"github.com/1lck/Lithe-IDEA/desktop/internal/marketplace"
+	"github.com/1lck/Lithe-IDEA/desktop/internal/plugininstall"
+	"github.com/1lck/Lithe-IDEA/desktop/internal/pluginservice"
+	"github.com/1lck/Lithe-IDEA/desktop/internal/plugintrust"
 	"github.com/1lck/Lithe-IDEA/desktop/internal/remoteplaceholder"
 	"github.com/1lck/Lithe-IDEA/desktop/internal/remoteserver"
 	"github.com/vivaui/viva/app"
@@ -28,9 +38,109 @@ func applyOfficialGoEffects(a *App, owner core.PluginSettingsOwner, effects []st
 	a.applyPluginSettingsEffects(owner, core.SettingsDelivery{Effects: effects})
 }
 
+// The packaged test provider runs on Linux. A disk install only approves the
+// client binary. Supply both exact archives through a test-only marketplace
+// so the host has to select and verify the matching variant itself.
+func installRemoteGoPair(t *testing.T, h *harness, localPath, hostPath, arch string) string {
+	t.Helper()
+	platform := map[string]string{"x86_64": "linux-x64", "arm64": "linux-arm64"}[arch]
+	if platform == "" {
+		t.Fatalf("unsupported Linux host architecture %q", arch)
+	}
+	local, err := os.ReadFile(localPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote, err := os.ReadFile(hostPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive, err := zip.NewReader(bytes.NewReader(local), int64(len(local)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := archive.Open(officialGoPluginID + "/plugin.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	var manifest struct {
+		ID       string          `json:"id"`
+		Version  string          `json:"version"`
+		Requires json.RawMessage `json:"requires"`
+	}
+	if err := json.NewDecoder(io.LimitReader(file, 1<<20)).Decode(&manifest); err != nil {
+		t.Fatal(err)
+	}
+	if manifest.ID != officialGoPluginID || manifest.Version == "" {
+		t.Fatal("expected a versioned Go Support package")
+	}
+	const repo = "https://github.com/Lithe-IDEA/lithe-plugin-go"
+	const indexURL = "https://raw.githubusercontent.com/example/lithe-plugins/HEAD/lithe-plugin-index.json"
+	release := repo + "/releases/download/v" + manifest.Version + "/"
+	hostURL := release + platform + ".zip"
+	localDigest := fmt.Sprintf("%x", sha256.Sum256(local))
+	index := fmt.Sprintf(`{"schemaVersion":0,"plugins":[{
+		"id":%q,"name":"Go Support","author":"Lithe Community","repository":%q,
+		"description":"Go Support SSH integration test","license":"Apache-2.0","versions":[{
+		"version":%q,"pluginAPIVersion":0,"releaseDate":"2026-10-01","requires":%s,"downloads":[
+			{"platforms":[%q],"downloadURL":%q,"sha256":%q},
+			{"platforms":[%q],"downloadURL":%q,"sha256":"%x"}
+		]}]}]}`, manifest.ID, repo, manifest.Version, manifest.Requires, marketplace.CurrentPlatform(),
+		release+"desktop.zip", localDigest, platform, hostURL, sha256.Sum256(remote))
+
+	service, err := pluginservice.Open(core.NewClient(), h.store, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.app.plugins = service
+	service.RuntimeDownloader = marketplace.NewArchiveDownloader(&http.Client{
+		Transport: pluginArchiveTransport(func(request *http.Request) (*http.Response, error) {
+			var data []byte
+			switch request.URL.String() {
+			case indexURL:
+				data = []byte(index)
+			case hostURL:
+				data = remote
+			default:
+				return nil, fmt.Errorf("unexpected Go plugin fixture request to %s", request.URL)
+			}
+			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header),
+				Body: io.NopCloser(bytes.NewReader(data)), ContentLength: int64(len(data)), Request: request}, nil
+		}),
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	plan, err := service.Installer.Prepare(ctx, plugininstall.Request{
+		ArchivePath: localPath, Root: service.Root, Source: plugintrust.Marketplace,
+		ArchiveSHA256: localDigest, MarketplaceIndexURL: indexURL, MarketplaceRepository: repo,
+		ExpectedID: officialGoPluginID, ExpectedVersion: manifest.Version,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := service.Installer.Discard(plan); err != nil {
+			t.Errorf("discard Go package staging: %v", err)
+		}
+	}()
+	if !plan.NeedsApproval() || len(plan.Review.NewPrograms) == 0 {
+		t.Fatal("the installed Go package did not request program approval")
+	}
+	installed, err := service.Installer.Commit(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Manager.EnableInstalled(officialGoPluginID); err != nil {
+		t.Fatal(err)
+	}
+	return installed.Path
+}
+
 // Use a disposable Linux SSH host with go, gopls and dlv on the remote login PATH. Set
 // LITHE_TEST_GO_SSH_HOST to its OpenSSH alias, LITHE_TEST_GO_PLUGIN_ARCHIVE to
-// the local plugin ZIP and LITHE_REMOTE_SERVER_STAGE to the staged server builds.
+// the desktop ZIP, LITHE_TEST_GO_HOST_ARCHIVE to the matching Linux ZIP, and
+// LITHE_REMOTE_SERVER_STAGE to the staged server builds.
 // LITHE_TEST_GO_SSH_PROGRAM optionally names an absolute path to an SSH wrapper.
 // LITHE_TEST_GO_SSH_INSTALL_ROOT optionally isolates the installed remote server.
 // scripts/e2e-host.mjs --remote enables the build tag on the requested host revision.
@@ -40,8 +150,9 @@ func TestOfficialGoPluginUsesRemoteWorkspaceOverSSH(t *testing.T) {
 		t.Skip("set LITHE_TEST_GO_SSH_HOST to a disposable Linux OpenSSH target")
 	}
 	archive, stage := os.Getenv("LITHE_TEST_GO_PLUGIN_ARCHIVE"), os.Getenv("LITHE_REMOTE_SERVER_STAGE")
-	if archive == "" || stage == "" {
-		t.Fatal("set LITHE_TEST_GO_PLUGIN_ARCHIVE and LITHE_REMOTE_SERVER_STAGE")
+	hostArchive := os.Getenv("LITHE_TEST_GO_HOST_ARCHIVE")
+	if archive == "" || hostArchive == "" || stage == "" {
+		t.Fatal("set LITHE_TEST_GO_PLUGIN_ARCHIVE, LITHE_TEST_GO_HOST_ARCHIVE and LITHE_REMOTE_SERVER_STAGE")
 	}
 	bundle, err := remoteserver.Staged(stage)
 	if err != nil {
@@ -125,7 +236,7 @@ func TestRunsOnLinux(t *testing.T) {
 	cancelSetup()
 
 	h := newHarness(t, &testKernel{Client: client})
-	installed := installOfficialPluginArchive(t, h, archive, officialGoPluginID)
+	installed := installRemoteGoPair(t, h, archive, hostArchive, platform.Arch)
 	before := packageDigest(t, installed)
 	h.app.reloadPluginLanguages()
 	const connectionID = "go-plugin-ssh-e2e"

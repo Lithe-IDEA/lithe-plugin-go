@@ -1,6 +1,7 @@
 //! Go's runnable declarations, read from the live buffer by tree-sitter-go.
 //! Collection never imports a package or executes the user's code.
 
+use go_support_backend::go_test::regex_literal;
 use serde_json::{json, Value};
 use tree_sitter::{Node, Parser};
 
@@ -175,17 +176,6 @@ pub fn discover(path: &str, source: &str) -> Vec<Target> {
         );
     }
     targets
-}
-
-pub fn regex_literal(name: &str) -> String {
-    let mut escaped = String::new();
-    for ch in name.chars() {
-        if "\\.+*?()|[]{}^$".contains(ch) {
-            escaped.push('\\');
-        }
-        escaped.push(ch);
-    }
-    format!("^{escaped}$")
 }
 
 /// Run the package so sibling files and imports participate. A benchmark or

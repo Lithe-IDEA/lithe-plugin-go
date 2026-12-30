@@ -34,6 +34,7 @@ impl Hover {
         })
     }
 
+    #[cfg(test)]
     pub fn value(self) -> &'static str {
         match self {
             Hover::Full => "FullDocumentation",

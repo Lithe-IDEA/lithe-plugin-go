@@ -1,6 +1,5 @@
-//! `lithe/build/test`: the Go build system's tests, run by the backend as its
-//! build provider (`buildSystems[0].provider` in `plugin.json`, started with
-//! `--build-provider`). One request runs one `go test -json` in the instance
+//! The workspace build provider handles `lithe/build/test` separately from
+//! the UI backend. One request runs one `go test -json` in the instance
 //! folder with the go the host resolved, streams what the tests print, and
 //! answers an inline `litheTestResults` report read from the test2json
 //! events, so the Tests window shows every test and subtest with its
@@ -20,12 +19,29 @@
 //! than widened.
 
 use crate::process::{self, Invocation, Pipe, Utf8};
-use crate::run_targets::regex_literal;
 use lithe_plugin_sdk::{BuildContext, FunctionError, PluginError};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+
+pub fn safe_path(path: &str) -> bool {
+    !path.is_empty()
+        && !path.contains(['\\', ':'])
+        && !path.chars().any(char::is_control)
+        && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
+}
+
+pub fn regex_literal(name: &str) -> String {
+    let mut escaped = String::new();
+    for ch in name.chars() {
+        if "\\.+*?()|[]{}^$".contains(ch) {
+            escaped.push('\\');
+        }
+        escaped.push(ch);
+    }
+    format!("^{escaped}$")
+}
 
 const OPERATION: &str = "lithe/build/test";
 /// Core keeps 32 MiB of final output; the rest is cut with a note.
@@ -61,7 +77,7 @@ impl Request {
     pub fn parse(params: &Value) -> Result<Self, PluginError> {
         let root = params["root"]
             .as_str()
-            .filter(|root| *root == "." || crate::run::safe_path(root))
+            .filter(|root| *root == "." || safe_path(root))
             .ok_or_else(|| invalid("The request names no Go module folder."))?
             .to_string();
         let selection = |field: &str, part: &str| -> Result<Option<String>, PluginError> {
@@ -150,7 +166,7 @@ pub fn package_folder(module: &str, import_path: &str) -> Option<String> {
         return Some(String::new());
     }
     let rest = import_path.strip_prefix(module)?.strip_prefix('/')?;
-    crate::run::safe_path(rest).then(|| rest.to_string())
+    safe_path(rest).then(|| rest.to_string())
 }
 
 /// An import path go reads as one: no option, space or control character.
@@ -223,7 +239,7 @@ fn project_pattern(request: &Request) -> Result<String, PluginError> {
     };
     match relative {
         Some(".") | Some("") => Ok("./...".into()),
-        Some(rest) if crate::run::safe_path(rest) => Ok(format!("./{rest}/...")),
+        Some(rest) if safe_path(rest) => Ok(format!("./{rest}/...")),
         _ => Err(unsupported("The project is not inside this Go module.")),
     }
 }
@@ -531,7 +547,7 @@ impl Events {
             let line = number.parse::<u64>().ok().filter(|line| *line > 0)?;
             if !rest[number.len()..].starts_with(':')
                 || !file.ends_with(".go")
-                || !crate::run::safe_path(file)
+                || !safe_path(file)
                 || file.contains('/')
             {
                 return None;

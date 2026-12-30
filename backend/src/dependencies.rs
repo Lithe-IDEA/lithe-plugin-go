@@ -204,7 +204,7 @@ fn scan(
     if expired() {
         return Ok((String::new(), vec![], true));
     }
-    let found = find_go_mods(&host, reference, root)?;
+    let found = find_go_mods(host, reference, root)?;
     let dirs = module_dirs(found.paths.iter().map(String::as_str));
     let mut limited = found.truncated || dirs.len() > 31;
     let mut output = Vec::new();

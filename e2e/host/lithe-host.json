@@ -14,7 +14,8 @@
     "tag": "lithe_remote_e2e",
     "requiredEnvironment": {
       "LITHE_TEST_GO_SSH_HOST": "OpenSSH alias of a disposable Linux host with go, gopls and dlv on the login PATH",
-      "LITHE_REMOTE_SERVER_STAGE": "absolute path to the compatible host's staged lithe-remote-server builds"
+      "LITHE_REMOTE_SERVER_STAGE": "absolute path to the compatible host's staged lithe-remote-server builds",
+      "LITHE_TEST_GO_HOST_ARCHIVE": "absolute path to the matching Go Support ZIP built for the Linux host architecture"
     }
   },
   "repositoryEnvironment": {
