@@ -4,17 +4,10 @@
 //! settings only; gopls, go and the toolchain stay with the host. It also
 //! marks the directories of the Go modules below each workspace's root as
 //! source directories (experimental, `modules`).
-//!
-//! Started with `--build-provider`, the same binary is the Go build system's
-//! provider instead: it answers `lithe/build/test` only (`go_test`), so the
-//! Tests window can run, show and rerun every Go test.
-
 mod dependencies;
-mod go_test;
 mod language;
 mod markers;
 mod modules;
-mod process;
 mod resolution;
 mod run;
 mod run_targets;
@@ -22,13 +15,12 @@ mod scene;
 mod settings;
 mod words;
 
-use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use lithe_plugin_sdk::view::{ViewEvent, ViewEventKind, ViewResult, ViewSurface};
 use lithe_plugin_sdk::{Backend, Context, FunctionError, PluginError};
 use modules::ModuleMarks;
-use serde_json::{json, Value};
+use serde_json::Value;
 use settings::Settings;
 
 /// The view function every region names in `view.function`.
@@ -40,13 +32,7 @@ const VIEW: &str = "settings.view";
 const LANGUAGE_REGION: &str = "language";
 const TOOLCHAIN_REGION: &str = "toolchain";
 
-/// The argument the build provider's launch passes (`plugin.json`).
-const BUILD_PROVIDER: &str = "--build-provider";
-
 fn main() {
-    if std::env::args().nth(1).as_deref() == Some(BUILD_PROVIDER) {
-        std::process::exit(provider());
-    }
     let mut backend = Backend::new("go-support").version(env!("CARGO_PKG_VERSION"));
     let registered = backend.view(VIEW, view).and_then(|backend| {
         // A view answers every keystroke in the settings window; its failures
@@ -72,33 +58,6 @@ fn main() {
         Ok(())
     });
     std::process::exit(backend.listen());
-}
-
-/// The build provider: no views, marks or editor actions, only the tests of
-/// the workspace the host started it for.
-fn provider() -> i32 {
-    let workspace: Arc<OnceLock<PathBuf>> = Arc::new(OnceLock::new());
-    let mut backend = Backend::new("go-support").version(env!("CARGO_PKG_VERSION"));
-    let root = Arc::clone(&workspace);
-    backend.on_initialize(move |initialize| {
-        // A build provider's rootUri is the workspace and its working
-        // directory the same folder; the working directory covers a host
-        // that sends no rootUri.
-        if let Some(path) = initialize
-            .root_path()
-            .or_else(|| std::env::current_dir().ok())
-        {
-            let _ = root.set(path);
-        }
-        Ok(())
-    });
-    backend.build_test(move |params, context| {
-        let workspace = workspace.get().ok_or_else(|| {
-            PluginError::new("go.test.noWorkspace", "The build provider has no workspace.")
-        })?;
-        go_test::answer(workspace, &params, context)
-    });
-    backend.listen()
 }
 
 fn view(event: ViewEvent, context: &Context) -> Result<ViewResult, FunctionError> {
@@ -150,7 +109,7 @@ fn unknown_region() -> PluginError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::Map;
+    use serde_json::{json, Map};
 
     fn event(region: &str, language: &str, effective: Value, draft: Value) -> ViewEvent {
         event_at("settings", region, language, None, effective, draft)

@@ -7,7 +7,7 @@
 //! started in maps them back to package folders, which key both the statuses
 //! and the open test files the host recollects actions for.
 
-use crate::go_test::package_folder;
+use go_support_backend::go_test::package_folder;
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Mutex;

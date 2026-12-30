@@ -39,6 +39,7 @@
 | `go-dependencies-update` | API-35 v1 确认后单项稳定版本查询 | partial / pending | partial / pending | 2026-12-21 1.6.0 macOS arm64 模拟 RPC 确认前零请求、确认后单次请求；未验真实网络 |
 | `go-support-plugin` | gopls 代码智能、Go Modules 构建、运行与 `go test` | implemented / pending | implemented / pending | 2026-11-15 macOS 宿主端到端测试通过；Windows ARM64、x64 [原生 CI 通过](https://github.com/Lithe-IDEA/lithe-plugin-go/actions/runs/43728078241) |
 | `go-debug-delve` | 用用户的 Delve 调试 Go 包 | implemented / pending | partial / pending | 2026-11-15 macOS 宿主端到端测试通过；Windows x64 [原生 CI 通过](https://github.com/Lithe-IDEA/lithe-plugin-go/actions/runs/43728078241)；Windows ARM64 上 Delve 不支持 |
+| `go-remote-ssh` | 在 Linux SSH 工作区运行 Go、gopls 和 Delve | implemented / pending | implemented / pending | 2026-11-21，macOS arm64 和 Windows x64 客户端的真实 SSH 端到端测试通过 |
 | `go-run-configuration-types` | 「运行/调试配置」里的 Go 构建和 Go 测试 | implemented / pending | implemented / pending | 2026-11-19 macOS 宿主端到端测试通过（桌面端 0.8.8，宿主 d87f114）；Windows 只有命令层面的 `scripts/test.mjs` |
 | `go-settings-previews` | Go 语言设置页和 Go 构建系统页里插件自己画的预览 | implemented / pending | implemented / pending | 2026-11-19 macOS 宿主端到端测试通过（本地 1.3.1 包，宿主 312a9c63a，即 1lck/Lithe-IDEA#2191 的分支提交）；Windows 后端只在 CI 构建，没有在 Windows 版 Lithe 里运行过 |
 | `go-module-directory-marks` | 实验：把仓库里嵌套 Go 模块的目录标成源代码根目录 | implemented / pending | implemented / pending | 2026-11-28 macOS 宿主端到端测试通过（本地 1.4.0 包，宿主 fe8d10e18，即 1lck/Lithe-IDEA#2480 的分支提交）；Windows 后端只在 CI 构建，没有在 Windows 版 Lithe 里运行过 |
@@ -217,7 +218,7 @@ Core `0a15a98`），Go 1.27.4。`node scripts/e2e-host.mjs` 的三个 workbench 
 
 ## go-native-tests
 
-**能力**（1.5.0 起）：Go 构建系统的测试由插件后端以 build provider（`backend --build-provider`）执行 `go test -json`，
+**能力**（1.5.0 起）：Go 构建系统的测试由独立的 `bin/build-provider`执行 `go test -json`，
 把 test2json 事件换成 `litheTestResults` 交给 Core，测试窗口按软件包分组显示 passed、failed、error、skipped，
 失败用例带去掉框架行的输出和第一个 `文件.go:行号:` 位置。作用范围：整个工作区（`./...`）、一个模块实例（`./<目录>/...`）、
 一个软件包（导入路径），可按套件和用例过滤，用例按 `/` 分层精确匹配。
@@ -415,16 +416,26 @@ Core 6477e9a），Homebrew 的 Go 1.27.4。在宿主检出里运行 `internal/pr
 5. 在「设置 › 插件」里停用 Go Support：标记消失；重新启用并重新打开项目后标记回来。
 6. 打开一个不是 Go 的项目：没有任何目录被标记，插件日志里没有降级。
 
+## go-remote-ssh
+
+Go Support 安装在桌面客户端。打开受信任的 Linux SSH 工作区后，构建、运行、测试、gopls 与 Delve 使用远端登录环境的工具，诊断和调试栈帧显示在本机编辑器。
+
+**本轮验证**（2026-12-30）：macOS arm64 客户端通过 SSH 连接隔离的 Debian 13 x86_64。桌面 #2298 和 Core #168 开发快照，插件为本分支的本地构建。构建、运行、测试、Delve 断点与调用栈、gopls 诊断及包文件清单检查通过。Windows 和 Linux arm64 运行时未复验。
+
+**历史验证**：2026-11-21，Go Support 1.3.1，桌面宿主和 Core 为 [#2231](https://github.com/1lck/Lithe-IDEA/issues/2231) 的开发检出。macOS arm64 客户端连接 Linux arm64，通过仓库的标准入口执行 `TestOfficialGoPluginUsesRemoteWorkspaceOverSSH`。Windows x64 客户端在 ARM64 来宾内仿真执行同一场景。测试覆盖远端模块构建和运行、只在 Linux 上通过的测试、Delve 断点和调用栈导航、调试隧道释放，以及本机编辑触发的 gopls 诊断。手工验收待完成。
+
+**验证方法**：准备同一版本的桌面平台包与目标架构 Linux 包，按测试索引安装并批准桌面包，在 macOS 或 Windows 上打开带 Go、gopls 和 dlv 的 Linux SSH 工作区。核对测试提供者按已批准版本选择 Linux 包，只部署 `bin/build-provider`，不把 `bin/backend` 传到工作区主机。用构建窗口构建、运行和测试 Go 模块，在编辑器引入可诊断的问题，再设置断点并从调用栈打开源文件。结束调试后检查没有残留转发。自动化入口见 [README 的远程 SSH 验收](../README.md#远程-ssh-验收)。
+
 ## Windows 安装包
 
 | 能力 | Windows ARM64 | Windows x64 | 验证入口 |
 | --- | --- | --- | --- |
-| 安装包 | 已实现（`-windows-arm64.zip`，带 ARM64 的 `bin/backend.exe`） | 已实现（`-windows-x64.zip`，带 x64 的 `bin/backend.exe`） | `scripts/package/archives.test.mjs`：清单只改了后端启动路径，后端是该架构的 PE 程序并带许可证清单，`go.exe` 布局，条目名在 Windows 上可解压 |
+| 安装包 | 已实现（`-windows-arm64.zip`，带 ARM64 版界面后端和测试提供者） | 已实现（`-windows-x64.zip`，带 x64 版界面后端和测试提供者） | `scripts/package/archives.test.mjs`：清单只改了后端启动路径，后端是该架构的 PE 程序并带许可证清单，`go.exe` 布局，条目名在 Windows 上可解压 |
 | 设置预览后端 | CI 在 `windows-latest` 上用 MSVC ARM64 工具交叉编译 | CI 在 `windows-latest` 上编译 | `.github/workflows/ci.yml` 的 `backend` 任务；还没有在 Windows 版 Lithe 里打开过设置预览 |
 | 真实 go、gopls 流程 | [已通过原生 CI](https://github.com/Lithe-IDEA/lithe-plugin-go/actions/runs/43728078241)（`windows-11-arm`） | [已通过原生 CI](https://github.com/Lithe-IDEA/lithe-plugin-go/actions/runs/43728078241)（`windows-latest`） | `.github/workflows/ci.yml` 的 `commands` 任务跑 `scripts/test.mjs`，`LITHE_TEST_PLUGIN_DIR` 指向解压到带空格路径的 Windows 包 |
 | Delve 调试 | 不支持：Delve 上游没有 windows/arm64 后端，`scripts/test.mjs` 把 dlv 检查记为跳过 | [已通过原生 CI](https://github.com/Lithe-IDEA/lithe-plugin-go/actions/runs/43728078241)（托管安装和 `dlv dap` 端点公告） | 同上 |
 
-包里除了声明资源（清单、模板、图标），只有画设置预览、标记嵌套模块目录的后端，所以 ARM64 与 x64 各有一份包，只有 `bin/backend.exe` 不同；Go、gopls 和 dlv 仍是用户自己的。
+ARM64 与 x64 包分别提供对应架构的 `bin/backend.exe` 和 `bin/build-provider.exe`。Go、gopls 和 dlv 由工作区所在系统提供。
 Delve 目前不能在 Windows ARM64 上构建，所以那里没有调试；Delve 加入支持后，同一份包不改就能用，测试也会自动改为实际检查。
 `scripts/test.mjs` 按清单逐条运行版本探测、模型和依赖命令、构建、vet、过滤后的测试、`go env` 目录、gopls 和 dlv 的托管安装、
 gopls 的校验参数和 `dlv dap` 的端点公告。这些只是命令层面的自动化测试，不能代替 Lithe 里的验收，验证列保持 `pending`。

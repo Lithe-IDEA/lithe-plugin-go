@@ -4,14 +4,13 @@
 用声明式构建系统接口（`buildSystems`）识别 Go 模块，在构建窗口里列出包，运行 `go build`、`go vet`、
 `go test` 和 `go run`，查看模块依赖；在「运行/调试配置」里新建 Go 构建和 Go 测试配置；用你电脑上的 Delve（`dlv`）调试，
 在「新建项目」里创建 Go 模块。
-这是一个**社区插件**，按插件契约 v0 编写。插件包含一份 `plugin.json`、几份项目模板，和一个画设置页预览、标记嵌套模块目录的小后端（Rust 编写）；
-gopls、go 和 dlv 仍然用你电脑上的。
+这是一个**社区插件**，按插件契约 v0 编写。插件包含 `plugin.json`、项目模板和两个 Rust 程序。界面后端负责设置预览和模块标记，构建提供者负责测试。Go、gopls 和 Delve 使用工作区所在系统的工具。
 
 > English: Go support for Lithe — code intelligence through your own `gopls`, the Go Modules build system
 > (package model, build, vet, test, run and the module list) through the declarative `buildSystems` contract,
 > Go Build and Go Test run configurations, debugging through your own Delve, and a Go module entry in New Project.
-> The plugin is a `plugin.json`, a few project templates and a small Rust backend that draws the settings
-> previews and marks the directories of nested modules; gopls, go and dlv stay your own.
+> The plugin ships project templates and two Rust executables. The UI backend handles settings previews and module marks.
+> The build provider runs tests using the workspace toolchain. Supply your own Go, gopls and Delve.
 
 > **兼容性**：按插件契约 v0（`schemaVersion: 0`、`pluginAPIVersion: 0`）编写，只能装进新版 Lithe 桌面端
 > （`desktop-v*` 预发布），旧版 macOS Lithe 无法安装。1.0.0 的调试需要宿主支持 `tcpAnnounced` 调试适配器
@@ -68,7 +67,7 @@ Go 的 `main` 在当前文件所在目录执行 `go run .`，保留同包文件�
 | 识别模块 | 含 `go.mod` 的目录是构建根。默认跳过 `testdata/`、`vendor/` 和 `_*/`，可在 Build 忽略路径里用 `!testdata/` 恢复对应目录。`go list -json ./...` 的结果组成模块和包 |
 | 构建 | Build（`go build ./...`）作用于模块；Vet（`go vet`）可作用于模块或单个包 |
 | 运行 | 每个 `main` 包在构建窗口里有「运行 <包名>」按钮，执行 `go run <导入路径>`，输出显示在构建输出里 |
-| 测试 | 插件后端执行 `go test -json`，作用于模块、单个包或单个测试，结果按套件显示在测试窗口，失败用例带断言输出和源码行，可重新运行整次或单个用例（1.5.0 起，需要桌面端 0.8.24）。编辑器里 `Test` 函数的 ▶ 也走测试窗口，运行后显示通过、失败或跳过；见 [docs/feature-matrix.md](docs/feature-matrix.md#go-native-tests) |
+| 测试 | 独立的构建提供者执行 `go test -json`，作用于模块、单个包或单个测试，结果按套件显示在测试窗口，失败用例带断言输出和源码行，可重新运行整次或单个用例（1.5.0 起，需要桌面端 0.8.24）。编辑器里 `Test` 函数的 ▶ 也走测试窗口，运行后显示通过、失败或跳过；见 [docs/feature-matrix.md](docs/feature-matrix.md#go-native-tests) |
 | 运行配置 | 「运行/调试配置」的「+」里有 Go 构建（`go run` 一个软件包、文件或目录）和 Go 测试（`go test` 一个软件包或目录，可按模式过滤），可存为项目文件、允许多个实例，见下文“运行配置” |
 | 诊断 | 把 `文件:行:列: 消息` 形式的编译输出显示为问题 |
 | 依赖 | `go list -m -json all` 列出模块依赖（含版本和是否间接依赖） |
@@ -266,8 +265,7 @@ node scripts/build-backend.mjs darwin          # 写到 .artifacts/backend-darwi
 node scripts/package.mjs --platforms darwin    # CI 和发布时三个平台都打
 ```
 
-输出 `dist/go-support-<版本>-<平台>.zip` 和它们的 SHA-256。每个包带 `bin/backend`（Windows 是 `bin/backend.exe`，
-包里的 `plugin.json` 相应改写启动路径）和列出后端所用 crate 许可证的 `THIRD_PARTY_LICENSES.txt`。本地开发时，用 **设置 → 插件 → 从文件安装…**
+输出 `dist/go-support-<版本>-<平台>.zip` 和它们的 SHA-256。每个包都包含 `bin/backend` 和 `bin/build-provider`。Windows 版本为两个程序加上 `.exe` 并同步清单路径。依赖许可证见 `THIRD_PARTY_LICENSES.txt`。本地开发时，用 **设置 → 插件 → 从文件安装…**
 选择这个 zip 安装。
 
 ```bash
@@ -297,17 +295,43 @@ CI 在 macOS、Windows x64 和 Windows ARM64 上跑这个脚本，Windows 上测
 ```bash
 node scripts/build-backend.mjs darwin
 node scripts/package.mjs --platforms darwin
-LITHE_TEST_GO_PLUGIN_ARCHIVE="$PWD/dist/go-support-1.4.0-darwin.zip" node scripts/e2e-host.mjs
+version=$(node -p "require('./io.github.lithe-idea.go-support/plugin.json').version")
+export LITHE_TEST_GO_PLUGIN_ARCHIVE="$PWD/dist/go-support-$version-darwin.zip"
+node scripts/e2e-host.mjs
 ```
 
 插件包路径要写绝对路径。脚本把固定版本的宿主（只取 `desktop/` 和 `scripts/`）检出到 `.artifacts/lithe-host`，
-复制 `e2e/host/desktop/` 下的测试，再在那里运行宿主的 `scripts/desktop/desktop-go.sh test`；第一次运行会克隆并构建
+通过 Go overlay 加载 `e2e/host/desktop/` 下的测试，再运行宿主的 `scripts/desktop/desktop-go.sh test`；第一次运行会克隆并构建
 Rust Core，`LITHE_CORE_RUST_DIR` 可以指向本地的 Core 检出。`--ref <分支或 commit>` 换一个宿主版本试跑，
 `--run <正则>` 只跑部分测试。测试用的是宿主内部的测试工具，升级 `lithe-host.json` 的 `revision` 时可能要同步修改测试。
 
 复测 Go 1.22.12 的兼容性时，将 Delve 1.27.2 放在 `PATH`，设置
 `LITHE_TEST_COMPATIBLE_DELVE` 为 Delve 1.23.1 的绝对路径，再用支持该设置的宿主运行
 `--run '^TestOfficialGoPluginDebugsWithConfiguredDelve$'`。测试使用同一个 Go 模块先验证版本错误，再通过插件设置选择兼容版并验证断点。
+
+### 远程 SSH 验收
+
+准备支持远程插件的宿主和一次性 Linux SSH 工作区。远端登录环境应能直接找到 `go`、`gopls` 和 `dlv`。桌面使用与客户端系统匹配的 Go Support ZIP，远端执行测试还要用同一版本、匹配 Linux 主机架构的 ZIP。测试通过隔离的内存索引提供这两个归档，按实际文件计算 SHA-256，走宿主的插件审批和远端包校验。测试不会向商店发布归档。界面后端保留在客户端，测试时只将已批准的 `bin/build-provider` 部署到工作区主机。
+
+Linux x86_64 和 arm64 分别使用 `linux-x64` 和 `linux-arm64`，需要对应的 Rust musl target 和可以编译 tree-sitter 的目标 C 工具链。已有桌面后端产物时，可以把 Linux 后端产物放在同一检出的 `.artifacts/backend-<平台>/`，再在 macOS 或 Linux 上一次打包两个目标。打包会重建 `dist/`。默认发布的平台不变。
+
+以下示例使用 macOS 客户端和 Linux x86_64 主机。Windows 请使用 Git Bash 和相应的 Windows 客户端 ZIP。远程服务产物由本次测试使用的宿主检出通过 `scripts/desktop/build-remote-server.sh` 生成。
+
+```bash
+node scripts/build-backend.mjs linux-x64
+node scripts/package.mjs --platforms darwin,linux-x64
+node --test scripts/package/archives.test.mjs
+version=$(node -p "require('./io.github.lithe-idea.go-support/plugin.json').version")
+export LITHE_TEST_GO_PLUGIN_ARCHIVE="$PWD/dist/go-support-$version-darwin.zip"
+export LITHE_TEST_GO_HOST_ARCHIVE="$PWD/dist/go-support-$version-linux-x64.zip"
+LITHE_TEST_GO_SSH_HOST=my-linux-test-host \
+  LITHE_REMOTE_SERVER_STAGE=/absolute/path/to/remote-server \
+  node scripts/e2e-host.mjs --remote --ref "$LITHE_HOST_REF"
+```
+
+`LITHE_HOST_REF` 是要验证的宿主分支或提交。也可用 `--worktree /absolute/path/to/Lithe-IDEA` 替换 `--ref "$LITHE_HOST_REF"`，直接测试该检出的当前文件。测试入口在 `.artifacts/` 生成一次性的 Go overlay，结束后移除，不向宿主检出复制测试源码。
+
+用例覆盖远端构建、运行和测试，gopls 诊断与保存，以及 Delve 断点、栈帧跳转和调试资源清理。
 
 ## 功能矩阵
 

@@ -5,9 +5,9 @@
 //! tests on a host without native runs start as Run sessions. No user process
 //! is started in this backend; the host owns output, cancellation and reruns.
 
-use crate::go_test::module_path;
 use crate::markers::{folder_of, Markers};
 use crate::run_targets::{self, Target};
+use go_support_backend::go_test::{module_path, safe_path};
 use lithe_plugin_sdk::{
     Backend, BackendHandle, Cancellation, Context, FunctionError, Subscription, WorkspaceContext,
 };
@@ -163,13 +163,6 @@ impl Runs {
         // The host withdraws all session bindings atomically at shutdown.
         self.bindings.lock().unwrap().clear();
     }
-}
-
-pub fn safe_path(path: &str) -> bool {
-    !path.is_empty()
-        && !path.contains(['\\', ':'])
-        && !path.chars().any(char::is_control)
-        && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
 }
 
 // The desktop presents its translated editor-action failure; no plugin UI text is returned.

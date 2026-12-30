@@ -7,10 +7,15 @@ edition = "2021"
 license = "Apache-2.0"
 rust-version = "1.100"
 publish = false
+default-run = "backend"
 
 [[bin]]
 name = "backend"
 path = "src/main.rs"
+
+[[bin]]
+name = "build-provider"
+path = "src/build_provider.rs"
 
 [dependencies]
 # First SDK revision with the post-initialize ready hook (Core #289).

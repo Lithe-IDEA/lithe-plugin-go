@@ -286,11 +286,9 @@
       "provider": {
         "launch": {
           "kind": "packaged",
-          "path": "bin/backend"
+          "path": "bin/build-provider"
         },
-        "arguments": [
-          "--build-provider"
-        ],
+        "arguments": [],
         "executesProjectCode": true,
         "mayUseNetwork": true
       },

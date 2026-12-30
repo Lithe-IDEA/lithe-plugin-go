@@ -14,6 +14,8 @@ const UNIVERSAL = 0xcafebabe;
 const CPU_X86_64 = 0x01000007;
 const CPU_ARM64 = 0x0100000c;
 const archives = [
+  { platform: "linux-x64", program: "bin/backend", elfMachine: 62 },
+  { platform: "linux-arm64", program: "bin/backend", elfMachine: 183 },
   { platform: "darwin", program: "bin/backend" },
   { platform: "windows-x64", program: "bin/backend.exe", machine: 0x8664 },
   { platform: "windows-arm64", program: "bin/backend.exe", machine: 0xaa64 },
@@ -30,6 +32,7 @@ test("dist holds an archive to check", () => {
 });
 
 for (const archive of archives) {
+  const provider = archive.platform.startsWith("windows") ? "bin/build-provider.exe" : "bin/build-provider";
   test(`${archive.platform}: plugin.json is the source one, launching ${archive.program}`, () => {
     const manifest = JSON.parse(read(archive, "plugin.json"));
     assert.equal(manifest.backend.launch.path, archive.program);
@@ -39,7 +42,7 @@ for (const archive of archives) {
       buildSystems: (manifest.buildSystems ?? []).map((system, index) => {
         const expected = source.buildSystems?.[index]?.provider?.launch;
         if (system.provider?.launch?.kind === "packaged" && expected?.kind === "packaged") {
-          assert.equal(system.provider.launch.path, archive.program);
+          assert.equal(system.provider.launch.path, provider);
           return { ...system, provider: { ...system.provider, launch: { ...system.provider.launch, path: expected.path } } };
         }
         return system;
@@ -48,24 +51,34 @@ for (const archive of archives) {
     assert.deepEqual(normalized, source);
   });
 
-  test(`${archive.platform}: the backend is an executable for the platform, with its notices`, () => {
-    const listing = execFileSync("unzip", ["-Z", archive.path, `${id}/${archive.program}`], { encoding: "utf8", timeout: 10_000 });
-    assert.match(listing, /^-rwxr-xr-x/, "the archive keeps the program's mode");
-    const program = read(archive, archive.program);
-    if (archive.machine === undefined) {
-      assert.equal(program.readUInt32BE(0), UNIVERSAL, "a universal Mach-O binary");
-      const count = program.readUInt32BE(4);
-      const cpus = Array.from({ length: count }, (_, index) => program.readUInt32BE(8 + index * 20)).sort();
-      assert.deepEqual(cpus, [CPU_X86_64, CPU_ARM64].sort(), "slices for Intel and Apple Silicon");
-    } else {
-      assert.equal(program.toString("latin1", 0, 2), "MZ");
-      const header = program.readUInt32LE(0x3c);
-      assert.equal(program.toString("latin1", header, header + 4), "PE\0\0");
-      assert.equal(program.readUInt16LE(header + 4), archive.machine, "the PE machine of the platform");
-    }
-    assert.match(read(archive, "THIRD_PARTY_LICENSES.txt").toString("utf8"), /^lithe-plugin-sdk .* \(Apache-2\.0\)/m);
-    assert.ok(!entries(archive).some((entry) => entry.includes("backend/") || entry.endsWith(".rs")), "no backend sources");
+  test(`${archive.platform}: the UI and test providers are distinct executables`, () => {
+    assert.notDeepEqual(read(archive, archive.program), read(archive, provider));
   });
+  for (const executable of [archive.program, provider]) {
+    test(`${archive.platform}: ${executable} is an executable for the platform, with its notices`, () => {
+      const listing = execFileSync("unzip", ["-Z", archive.path, `${id}/${executable}`], { encoding: "utf8", timeout: 10_000 });
+      assert.match(listing, /^-rwxr-xr-x/, "the archive keeps the program's mode");
+      const program = read(archive, executable);
+      if (archive.elfMachine !== undefined) {
+        assert.equal(program.readUInt32BE(0), 0x7f454c46, "ELF executable");
+        assert.equal(program[4], 2, "64-bit ELF");
+        assert.equal(program[5], 1, "little-endian ELF");
+        assert.equal(program.readUInt16LE(18), archive.elfMachine);
+      } else if (archive.machine === undefined) {
+        assert.equal(program.readUInt32BE(0), UNIVERSAL, "a universal Mach-O binary");
+        const count = program.readUInt32BE(4);
+        const cpus = Array.from({ length: count }, (_, index) => program.readUInt32BE(8 + index * 20)).sort();
+        assert.deepEqual(cpus, [CPU_X86_64, CPU_ARM64].sort(), "slices for Intel and Apple Silicon");
+      } else {
+        assert.equal(program.toString("latin1", 0, 2), "MZ");
+        const header = program.readUInt32LE(0x3c);
+        assert.equal(program.toString("latin1", header, header + 4), "PE\0\0");
+        assert.equal(program.readUInt16LE(header + 4), archive.machine, "the PE machine of the platform");
+      }
+      assert.match(read(archive, "THIRD_PARTY_LICENSES.txt").toString("utf8"), /^lithe-plugin-sdk .* \(Apache-2\.0\)/m);
+      assert.ok(!entries(archive).some((entry) => entry.includes("backend/") || entry.endsWith(".rs")), "no backend sources");
+    });
+  }
 }
 
 for (const archive of archives.filter((entry) => entry.platform.startsWith("windows"))) {

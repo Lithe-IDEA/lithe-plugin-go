@@ -79,7 +79,7 @@ func TestOfficialGoPluginDebugsWithConfiguredDelve(t *testing.T) {
 	defer h.app.stopDebug(p)
 	clickNamedWithoutSettling(t, h, h.app.text.Debug.Start)
 	awaitStateWithin(t, h, time.Minute, "the Delve compatibility failure", func() bool {
-		return strings.Contains(p.debug.failure+"\n"+strings.Join(p.debug.output, "\n"),
+		return strings.Contains(p.debug.failure+"\n"+officialGoDebugOutput(p),
 			"Go version go1.22.12 is too old for this version of Delve")
 	})
 	h.app.stopDebug(p)
@@ -242,7 +242,7 @@ func debugGoProgram(t *testing.T, h *harness, p *project, root string, program g
 	// Delve builds the package before it runs it, so the first stop waits for a build.
 	awaitStateWithin(t, h, 2*time.Minute, "Delve to stop in "+program.source, func() bool {
 		if p.debug.failure != "" {
-			t.Fatalf("debugging %s failed: %s\noutput: %q", program.source, p.debug.failure, p.debug.output)
+			t.Fatalf("debugging %s failed: %s\noutput: %q", program.source, p.debug.failure, officialGoDebugOutput(p))
 		}
 		return p.debug.state == "paused" && len(p.debug.frames) > 0
 	})
@@ -265,7 +265,7 @@ func debugGoProgram(t *testing.T, h *harness, p *project, root string, program g
 		return false
 	})
 	// The announcement is how the host found Delve, not console output.
-	if output := strings.Join(p.debug.output, "\n"); strings.Contains(output, "DAP server listening at") {
+	if output := officialGoDebugOutput(p); strings.Contains(output, "DAP server listening at") {
 		t.Fatalf("the console shows Delve's announcement: %q", output)
 	}
 
@@ -276,7 +276,7 @@ func debugGoProgram(t *testing.T, h *harness, p *project, root string, program g
 	// lab-2 prints what it read from examples/greeting.txt, which it finds only
 	// when it runs in its own directory.
 	greeting := "Hello, " + strings.Trim(program.local, `"`) + "!"
-	if output := strings.Join(p.debug.output, "\n"); !strings.Contains(output, greeting) {
+	if output := officialGoDebugOutput(p); !strings.Contains(output, greeting) {
 		t.Fatalf("the console does not show %q: %q", greeting, output)
 	}
 	// The ended session closes Delve's connection and asks Delve to stop within the stop
