@@ -223,8 +223,8 @@ go install github.com/go-delve/delve/cmd/dlv@latest
 2. 在 Lithe 中打开 **设置 → 插件**，点击页面标题栏右侧的 **从文件安装…**，选中这个 zip，核对 SHA-256 和权限后确认。
 3. 打开含 `go.mod` 的项目。构建窗口会出现 Go Modules，打开 `.go` 文件时启动 gopls。
 
-darwin 包同时支持 Apple Silicon 和 Intel Mac，windows 包同时支持 Windows ARM64 和 x64。两个包字节相同：
-插件只声明 Lithe 怎样启动用户自己的 go、gopls 和 dlv，Windows 上从 GOROOT 解析 `bin/go.exe`，
+darwin 包同时支持 Apple Silicon 和 Intel Mac。Windows 两个包各带对应架构的后端。
+插件声明 Lithe 怎样启动用户自己的 go、gopls 和 dlv，Windows 上从 GOROOT 解析 `bin/go.exe`，
 `gopls` 和 `dlv` 按 PATHEXT 找到 `.exe`。Delve 本身还不支持 Windows ARM64，那里没有调试，其他功能可用。
 
 ## 工作方式
@@ -259,7 +259,7 @@ Delve 也由 Lithe 启动：每次调试的适配器启动结果（解析、启�
 ## 本地打包
 
 先构建画设置预览的后端，需要 Rust 1.100.0 工具链和对应的 target（`rustup target add`）：macOS 上构建 darwin（Apple Silicon 和 Intel
-合成一个通用二进制并做 ad-hoc 签名），Windows 上构建 windows-x64 和 windows-arm64。再用 Node.js 22+ 和 `zip`（macOS 或 Linux）打包：
+合成一个通用二进制并做 ad-hoc 签名），Windows 两种架构可以用原生 MSVC 构建。CI 在 ARM64 Ubuntu 上用 `cargo-xwin` 和 LLVM 交叉编译两种 Windows 后端，静态链接 CRT 并检查 PE 导入表。再用 Node.js 22+ 和 `zip`（macOS 或 Linux）打包：
 
 ```bash
 node scripts/build-backend.mjs darwin          # 写到 .artifacts/backend-darwin/
