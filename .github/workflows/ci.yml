@@ -31,26 +31,16 @@ jobs:
       - run: cargo build --locked --manifest-path backend/Cargo.toml
       - run: node scripts/run/actions.mjs backend/target/debug/backend
 
-  # The backend that draws the settings regions, built for each archive on the
-  # system that links it: a universal binary on macOS, x64 and ARM64 (cross-built
-  # with the MSVC ARM64 tools) on Windows.
+  windows-build:
+    uses: ./.github/workflows/windows.yml
+    permissions:
+      contents: read
+
+  # Apple's tools merge and sign the two Mac slices.
   backend:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-latest
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: darwin
-            os: macos-latest
-            targets: aarch64-apple-darwin x86_64-apple-darwin
-          - platform: windows-x64
-            os: windows-latest
-            targets: x86_64-pc-windows-msvc
-          - platform: windows-arm64
-            os: windows-latest
-            targets: aarch64-pc-windows-msvc
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -58,32 +48,25 @@ jobs:
           node-version: 22
       - uses: dtolnay/rust-toolchain@1.100.0
         with:
-          targets: ${{ matrix.targets }}
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
       - name: Test the native backend
-        if: matrix.platform != 'windows-arm64'
         run: cargo test --locked --manifest-path backend/Cargo.toml
       - name: Build the backend
-        run: node scripts/build-backend.mjs ${{ matrix.platform }}
+        run: node scripts/build-backend.mjs darwin
       - uses: actions/setup-go@v5
-        if: matrix.platform != 'windows-arm64'
         with:
           go-version: stable
           cache: false
       - name: Execute current file and an individual test
-        if: matrix.platform != 'windows-arm64'
-        shell: bash
-        run: |
-          backend=".artifacts/backend-${{ matrix.platform }}/backend"
-          if [[ "$RUNNER_OS" == Windows ]]; then backend+=".exe"; fi
-          node scripts/run/actions.mjs "$backend"
+        run: node scripts/run/actions.mjs .artifacts/backend-darwin/backend
       - uses: actions/upload-artifact@v4
         with:
-          name: backend-${{ matrix.platform }}
-          path: .artifacts/backend-${{ matrix.platform }}
+          name: backend-darwin
+          path: .artifacts/backend-darwin
           if-no-files-found: error
 
   package:
-    needs: backend
+    needs: [backend, windows-build]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -156,6 +139,14 @@ jobs:
           $plugins = Join-Path $env:RUNNER_TEMP "Lithe Plugins"
           Expand-Archive -Path $archive.FullName -DestinationPath $plugins
           "LITHE_TEST_PLUGIN_DIR=$plugins\io.github.lithe-idea.go-support" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+      - uses: dtolnay/rust-toolchain@1.100.0
+        if: runner.os == 'Windows' && runner.arch == 'X64'
+      - name: Test the native Windows backend
+        if: runner.os == 'Windows' && runner.arch == 'X64'
+        run: cargo test --locked --manifest-path backend/Cargo.toml
+      - name: Execute current file and an individual test with the shipped backend
+        if: runner.os == 'Windows'
+        run: node scripts/run/actions.mjs "$env:LITHE_TEST_PLUGIN_DIR\bin\backend.exe"
       - name: Run the declared commands with go, gopls and dlv
         run: |
           go version
