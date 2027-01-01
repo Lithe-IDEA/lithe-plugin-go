@@ -29,7 +29,7 @@ const PACKAGE_DIR = "io.github.lithe-idea.go-support";
 const ASSET_PREFIX = "go-support";
 const BACKEND_PATH = "bin/backend";
 const PLATFORMS = {
-  darwin: { program: "backend", builtOn: "macOS" },
+  darwin: { program: "backend", builtOn: "Linux (cargo-zigbuild + rcodesign) or macOS" },
   "windows-x64": { program: "backend.exe", builtOn: "Linux (cargo-xwin) or Windows" },
   "windows-arm64": { program: "backend.exe", builtOn: "Linux (cargo-xwin) or Windows" },
 };

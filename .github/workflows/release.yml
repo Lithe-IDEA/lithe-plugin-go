@@ -18,30 +18,13 @@ jobs:
     permissions:
       contents: read
 
-  # Darwin needs Apple's SDK, lipo and codesign.
-  backend:
-    runs-on: macos-15-intel
-    timeout-minutes: 30
+  darwin-build:
+    uses: ./.github/workflows/darwin.yml
     permissions:
       contents: read
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - uses: dtolnay/rust-toolchain@1.100.0
-        with:
-          targets: aarch64-apple-darwin, x86_64-apple-darwin
-      - name: Build the backend
-        run: node scripts/build-backend.mjs darwin
-      - uses: actions/upload-artifact@v4
-        with:
-          name: backend-darwin
-          path: .artifacts/backend-darwin
-          if-no-files-found: error
 
   release:
-    needs: [backend, windows-build]
+    needs: [darwin-build, windows-build]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
