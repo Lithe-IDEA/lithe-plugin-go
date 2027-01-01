@@ -258,8 +258,7 @@ Delve 也由 Lithe 启动：每次调试的适配器启动结果（解析、启�
 
 ## 本地打包
 
-先构建画设置预览的后端，需要 Rust 1.100.0 工具链和对应的 target（`rustup target add`）：macOS 上构建 darwin（Apple Silicon 和 Intel
-合成一个通用二进制并做 ad-hoc 签名），Windows 两种架构可以用原生 MSVC 构建。CI 在 ARM64 Ubuntu 上用 `cargo-xwin` 和 LLVM 交叉编译两种 Windows 后端，静态链接 CRT 并检查 PE 导入表。再用 Node.js 22+ 和 `zip`（macOS 或 Linux）打包：
+先构建画设置预览的后端，需要 Rust 1.100.0 工具链和对应的 target（`rustup target add`）。darwin 通用二进制可以在 macOS 上本地构建，也可以像发版流程一样，在 Linux 上用 Zig、`cargo-zigbuild` 和 `rcodesign` 构建并做 ad-hoc 签名。Windows 两种架构可以用原生 MSVC 构建。CI 在 ARM64 Ubuntu 上用 `cargo-xwin` 和 LLVM 交叉编译两种 Windows 后端，静态链接 CRT 并检查 PE 导入表。再用 Node.js 22+ 和 `zip`（macOS 或 Linux）打包：
 
 ```bash
 node scripts/build-backend.mjs darwin          # 写到 .artifacts/backend-darwin/
