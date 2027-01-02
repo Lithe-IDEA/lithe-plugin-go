@@ -162,6 +162,13 @@ Go 构建按“运行种类”执行 `go run` 一个软件包（导入路径或�
 程序参数、工作目录、环境变量、启动前步骤、存为项目文件和允许多个实例由宿主统一提供。存为项目文件时写进
 `.lithe/run/plugin/io.github.lithe-idea.go-support.toml`。
 
+从编辑器运行 Go 模块里的 `main` 时，插件通过现有的 `run.start` 权限调用
+`lithe/host/run/ensureConfiguration`（[桌面端 #3624](https://github.com/1lck/Lithe-IDEA/pull/3624)，
+[Core #445](https://github.com/Lithe-IDEA/Lithe-core-rust/pull/445)）。宿主按「目录」和相对工作区根目录的包路径匹配
+Go 构建配置，优先复用当前选中的匹配项。没有匹配项时创建本地配置，初始工作目录为包目录，配置名用包目录路径，
+工作区根目录的入口用模块路径。用户改过的工作目录、参数、环境变量和启动前步骤不参与匹配。
+宿主选中并启动配置，插件不再额外启动进程。保存失败或宿主拒绝请求时终止这次操作。
+
 | 平台 | 实现 | 验证 | 说明 |
 | --- | --- | --- | --- |
 | macOS | implemented | pending | 需要支持 `runConfigurationTypes` 的桌面端 0.8.6 或更新版本（1lck/Lithe-IDEA#2148，Core Lithe-core-rust#94）；Store 给更早的桌面端继续提供 1.0.1 |
@@ -175,6 +182,9 @@ Go 构建按“运行种类”执行 `go run` 一个软件包（导入路径或�
 - `scripts/test.mjs`：按契约的展开规则把两种类型的字段拼成命令，用真实的 go 运行软件包、文件、目录的 Go 构建，
   以及软件包、目录、模式过滤的 Go 测试。
 - `e2e/host/desktop/internal/workbench/official_go_plugin_run_types_e2e_test.go`：宿主端到端测试，包括两种类型都读到包里的浅色和深色图标。
+- [编辑器运行配置端到端测试](../README.md#宿主端到端测试)由 `scripts/run/configurations.mjs` 加载
+  `e2e/run/go_main_configuration_test.go`，覆盖标题栏、右键菜单、行号按钮和配置持久化。
+- `scripts/run/actions.mjs` 验证兼容旧宿主、无模块目录、过期动作、保存失败、宿主拒绝和长路径。
 
 **依赖的宿主能力**：`runConfigurationTypes`（API-29，Core Lithe-core-rust#94 的表单、保存和 `build.runConfigurationPlan`；
 桌面端 1lck/Lithe-IDEA#2148 的「+」菜单、插件字段和翻译、`.lithe/run/plugin/<ID>.toml`、“允许多个实例”）；
@@ -187,7 +197,17 @@ Go 构建按“运行种类”执行 `go run` 一个软件包（导入路径或�
   名称不会按所选软件包自动生成。
 - 还没有的字段：输出目录、构建后运行、模拟终端、重定向输入、以 sudo 运行、模块、测试框架、使用所有自定义构建标记。
 
-**最近验证**：2026-11-18，macOS（Apple Silicon），插件 1.1.0 发布包，宿主 `a8797ae`（1lck/Lithe-IDEA main，包含 #2148），
+**编辑器创建配置的验证**
+
+2027-01-02 在 Linux amd64 上分别用桌面端 0.9.2（`0f75e71b1`）与 `main`（`e07bbff5b`）、
+Core `c345ff1a9` 和 Go 1.27.5 验证。
+`TestGoMainAtWorkspaceRoot` 和 `TestGoMainConfigurations` 均通过 `-race` 检查。
+两个模块各自的 `cmd/server` 改名并保存后，重开项目仍使用原配置 ID、各自的环境变量、工作目录、
+带空格的程序参数和 Go 工具实参。再次运行不会重写本地配置文件。
+另在 `e07bbff5b` 的 Viva 无头工作台中同时启动两个 Go 服务、Makefile 目标与 npm 脚本，确认各自的输出和四个不同的监听端口。
+macOS 通用包的 arm64 和 x86_64（Rosetta）后端均通过模拟宿主的运行配置请求检查。macOS 和 Windows 原生窗口仍待验收。
+
+**手动配置的验证** 2026-11-18，macOS（Apple Silicon），插件 1.1.0 发布包，宿主 `a8797ae`（1lck/Lithe-IDEA main，包含 #2148），
 Go 1.27.4。`node scripts/e2e-host.mjs` 通过 `TestOfficialGoPluginRunsGoBuildAndGoTestConfigurations`：两种类型以“Go 构建”
 “Go 测试”列出；在对话框里新建 Go 构建，运行种类默认软件包、只显示软件包路径，填 `./cmd/echo` 和程序参数 `one two`
 后运行，输出 `echo: one|two`；新建 Go 测试，切到目录后显示目录、隐藏软件包路径，填项目根目录、模式 `^TestGreet$` 和
@@ -214,6 +234,8 @@ Core `0a15a98`），Go 1.27.4。`node scripts/e2e-host.mjs` 的三个 workbench 
 5. 勾选允许多个实例后连续运行两次，Run 窗口有两个标签；不勾选时第二次运行先停掉第一次。
 6. 在构建选项里设 Build Tags 后运行两种配置，命令带上 `-tags`。
 7. 整个过程中插件安装目录不被写入。
+8. 在两个模块中分别右键运行同名包的 `main.go`，改名并设置不同的程序参数和环境变量。
+   重新打开项目，分别点击行号旁的 ▶，确认两个服务独立运行、配置没有重复、输出与各自的设置一致。
 
 ## go-native-tests
 
@@ -429,7 +451,7 @@ Delve 目前不能在 Windows ARM64 上构建，所以那里没有调试；Delve
 `scripts/test.mjs` 按清单逐条运行版本探测、模型和依赖命令、构建、vet、过滤后的测试、`go env` 目录、gopls 和 dlv 的托管安装、
 gopls 的校验参数和 `dlv dap` 的端点公告。这些只是命令层面的自动化测试，不能代替 Lithe 里的验收，验证列保持 `pending`。
 
-## 当前文件与单个函数/测试运行（本次改动）
+## 当前文件与单个函数/测试运行
 
 | 能力 | macOS | Windows | 证据 |
 | --- | --- | --- | --- |
@@ -437,4 +459,6 @@ gopls 的校验参数和 `dlv dap` 的端点公告。这些只是命令层面的
 
 2026-11-30，本地开发包在原生 Windows 11 Pro x64 完成真实工具 action 回归和 Viva 无头截图。宿主固定 `4191c1553486247026c767ccd52b5cd9e8f38115`，Core 固定 `d426f018065c950754140295e857bc71b870139f`。已覆盖 main/脚本、精确单测试、保存失败、陈旧文档、声明移除、rerun 和含中文空格路径；没有把组件或无头测试记作完整原生窗口验收。macOS 原生窗口及其他架构仍待 CI/实机验证。
 
-Go 的 `main` 在当前文件所在目录执行 `go run .`，保留同包文件依赖；测试文件提供整个文件和单个 `Test`、`Benchmark`、`Fuzz` 入口。 gutter 使用宿主选择的 Go 工具；旧的 Go executable 绝对路径覆盖设置只作用于原有构建流程，不覆盖新 gutter 入口。
+「运行当前文件」、右键运行和行号旁的 ▶ 共用同一条 Go 主程序动作，按包目录创建或复用
+[Go 构建配置](#go-run-configuration-types)。宿主未声明 `run/ensureConfiguration` 或文件不在 Go 模块中时，
+仍使用宿主选择的 Go 工具，在文件所在目录执行 `go run .`。测试文件提供整个文件和单个 `Test`、`Benchmark`、`Fuzz` 入口。

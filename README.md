@@ -54,9 +54,19 @@ gopls、go 和 dlv 仍然用你电脑上的。
 
 ## 当前文件与单个函数/测试运行
 
-Go 的 `main` 在当前文件所在目录执行 `go run .`，保留同包文件依赖；测试文件提供整个文件和单个 `Test`、`Benchmark`、`Fuzz` 入口。
+在编辑器里打开含有 `func main()` 的文件，右键运行、点行号旁的 ▶，或选择「运行当前文件」。
+Lithe 会按包目录查找 **Go 构建** 配置，找不到时才创建本地配置，然后在标题栏选中它并运行整个包。
 
-点击前重新读取文档、校验路径和版本，保存成功后才启动；rerun 会重新验证当前声明。工作区相对路径统一使用 `/`，拒绝绝对路径、盘符、反斜杠、`.`、`..` 与控制字符。gutter 使用宿主选择的 Go 工具；旧的 Go executable 绝对路径覆盖设置只作用于原有构建流程，不覆盖新 gutter 入口。
+例如，先运行 `orders/cmd/server/main.go`，在「运行/调试配置」里给 `orders/cmd/server` 填好环境变量、
+程序参数和工作目录。再运行 `billing/cmd/server/main.go`，就能为第二个服务单独设置参数。两个服务可以同时运行。
+再次运行同一包时会保留改过的名称、工作目录、Go 工具实参、程序参数、环境变量和启动前步骤。
+若同一个包有多条「目录」配置，优先使用标题栏当前选中的那条。
+
+[Lithe Desktop 0.9.2](https://github.com/1lck/Lithe-IDEA/releases/tag/desktop-v0.9.2) 起支持
+`run/ensureConfiguration`。自动创建配置需要[已识别的 Go 模块](#运行配置)。
+旧版桌面端或没有 `go.mod` 的目录仍在文件所在目录执行 `go run .`。两种方式都会编译同包的其他文件。
+
+测试文件提供整个文件和单个 `Test`、`Benchmark`、`Fuzz` 入口。点击时重新读取文档、校验路径和版本，保存成功后才启动。工作区相对路径统一使用 `/`，拒绝绝对路径、盘符、反斜杠、`.`、`..` 与控制字符。
 
 2026-11-30，Windows 11 x64 的真实运行、精确单测试、陈旧版本、保存失败、rerun 和不安全路径回归通过。截图由固定 Viva 无头宿主生成，覆盖明暗主题、中英文及 before/after/hover，见 [截图目录](docs/assets/current-file-runs/)。macOS 原生窗口仍待 CI/实机复验。后端构建工具链固定 Rust 1.100.0。
 
@@ -165,7 +175,8 @@ Delve 提示 Go 版本不兼容时，可在「设置 → 插件 → Go Support �
 | 模式 | 要运行的测试的正则表达式，作为 `-run` 传入，例如 `^TestName$`；留空运行所有测试 |
 | Go 工具实参 | 放在软件包前面传给 `go test`，例如 `-v`、`-count=1` |
 
-文件和目录在项目里存为相对项目根目录的路径，运行时传给 go 的是绝对路径。存为项目文件的配置写在
+文件和目录在项目里存为相对项目根目录的路径，运行时传给 go 的是绝对路径。编辑器创建的配置默认保存在
+`.lithe/run/plugin/io.github.lithe-idea.go-support.local.toml`。存为项目文件的配置写在
 `.lithe/run/plugin/io.github.lithe-idea.go-support.toml`，可以提交到仓库。两种配置用的 `go` 和构建窗口相同
 （见上文“工具链”），构建选项里的 Build Tags 和 Race Detector 也会加进命令。目前还不能调试这两种配置，
 调试请用「调试」窗口。
@@ -303,6 +314,16 @@ LITHE_TEST_GO_PLUGIN_ARCHIVE="$PWD/dist/go-support-1.4.0-darwin.zip" node script
 复制 `e2e/host/desktop/` 下的测试，再在那里运行宿主的 `scripts/desktop/desktop-go.sh test`；第一次运行会克隆并构建
 Rust Core，`LITHE_CORE_RUST_DIR` 可以指向本地的 Core 检出。`--ref <分支或 commit>` 换一个宿主版本试跑，
 `--run <正则>` 只跑部分测试。测试用的是宿主内部的测试工具，升级 `lithe-host.json` 的 `revision` 时可能要同步修改测试。
+
+单独验证编辑器创建和复用运行配置时，指定支持 `run/ensureConfiguration` 的桌面端检出目录。
+以下命令用 Go overlay 加载测试，在临时插件目录里运行本次构建的后端，不改动已安装的插件。
+
+```bash
+cargo build --locked --manifest-path backend/Cargo.toml
+node scripts/run/configurations.mjs ../Lithe-IDEA backend/target/debug/backend
+```
+
+也可以把 `LITHE_TEST_PLUGIN_DIR` 设为解压后的平台包中包含 `plugin.json` 的目录，省略最后的后端路径参数。
 
 复测 Go 1.22.12 的兼容性时，将 Delve 1.27.2 放在 `PATH`，设置
 `LITHE_TEST_COMPATIBLE_DELVE` 为 Delve 1.23.1 的绝对路径，再用支持该设置的宿主运行
