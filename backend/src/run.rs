@@ -1,7 +1,8 @@
-//! Connects Go declarations to host-owned sessions. A test function runs as
+//! Connects Go declarations to host-owned sessions. A main package reuses
+//! an editable Go Build configuration where supported. A test function runs as
 //! a native test run of the Go build system (API-29 `tests/start`) where the
 //! host offers one, so its cases land in the Tests window and its ▶ shows the
-//! last result; mains, benchmarks, fuzz targets, a file's tests together, and
+//! last result; other mains, benchmarks, fuzz targets, a file's tests together, and
 //! tests on a host without native runs start as Run sessions. No user process
 //! is started in this backend; the host owns output, cancellation and reruns.
 
@@ -13,12 +14,13 @@ use lithe_plugin_sdk::{
 };
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 const COLLECT: &str = "go.collectActions";
 const INVOKE: &str = "go.runAction";
 const RERUN: &str = "go.rerun";
+const ENSURE_CONFIGURATION: &str = "lithe/host/run/ensureConfiguration";
 /// The `onFinish` function of the native test runs this backend starts.
 const FINISHED: &str = "go.testsFinished";
 /// Pages of 16 rows cover Core's 10,000 cases in 625 reads.
@@ -230,12 +232,15 @@ fn invoke(params: Value, context: &Context, markers: &Markers) -> Result<Value, 
         reference,
         json!({"documentID": document, "expectedVersion": params["expectedVersion"]}),
     )?;
-    if target.kind == "test" {
-        if let Some(answer) = start_test(path, &target, context, markers)? {
-            return Ok(answer);
-        }
+    let started = match target.kind {
+        "main" => start_main(path, context)?,
+        "test" => start_test(path, &target, context, markers)?,
+        _ => None,
+    };
+    match started {
+        Some(answer) => Ok(answer),
+        None => start(path, &target, context),
     }
-    start(path, &target, context)
 }
 
 fn select(path: &str, source: &str, data: &Value) -> Result<Target, FunctionError> {
@@ -266,7 +271,7 @@ fn rerun(data: Value, context: &Context, markers: &Markers) -> Result<Value, Fun
 fn start(path: &str, target: &Target, context: &Context) -> Result<Value, FunctionError> {
     context.check_cancelled()?;
     let reference = context.workspace_context().ok_or_else(invalid)?;
-    let directory = path.rsplit_once('/').map_or(".", |(dir, _)| dir);
+    let directory = folder_of(path);
     let data = json!({"path": path, "kind": target.kind, "name": target.name});
     Ok(context.host().request("lithe/host/run/start", json!({
         "context": reference.to_value(), "label": target.name.chars().take(256).collect::<String>(),
@@ -274,6 +279,35 @@ fn start(path: &str, target: &Target, context: &Context) -> Result<Value, Functi
             "arguments": run_targets::arguments(target), "workingDirectory": directory, "environment": {"GO111MODULE": "auto"}},
         "rerun": {"function": RERUN, "data": data}
     }))?)
+}
+
+/// Use the workspace-relative package directory as the target, independent
+/// of the working directory and arguments the user can edit later. The host
+/// starts the configuration itself; a refusal must never trigger a second run.
+fn start_main(path: &str, context: &Context) -> Result<Option<Value>, FunctionError> {
+    let host = context.host();
+    if !host.supports(ENSURE_CONFIGURATION)? {
+        return Ok(None);
+    }
+    // A declared Go Build needs a module. Standalone packages keep `go run .`.
+    let Some((_, module, _)) = workspace_package(context, path)? else {
+        return Ok(None);
+    };
+    let reference = context.workspace_context().ok_or_else(invalid)?;
+    let directory = folder_of(path);
+    let name = if directory == "." { &module } else { directory };
+    // Core limits the name to 256 bytes. Keep the package end of long paths.
+    let name = &name[name.ceil_char_boundary(name.len().saturating_sub(256))..];
+    context.check_cancelled()?;
+    Ok(Some(host.request(
+        ENSURE_CONFIGURATION,
+        json!({
+            "context": reference.to_value(), "buildSystemID": "go", "type": "build",
+            "name": name, "cwd": directory,
+            "values": {"runKind": "directory", "directory": directory},
+            "matchFields": ["runKind", "directory"], "select": true, "start": "run",
+        }),
+    )?))
 }
 
 /// Starts one test function as a native test run of the Go build system
@@ -291,11 +325,7 @@ fn start_test(
     if !host.supports("lithe/host/tests/start")? {
         return Ok(None);
     }
-    let folders = host.workspace().get_folders(reference)?;
-    let Some(workspace) = folders["folders"][0]["path"].as_str().map(PathBuf::from) else {
-        return Ok(None);
-    };
-    let Some((root, module, suite)) = package(&workspace, path) else {
+    let Some((root, module, suite)) = workspace_package(context, path)? else {
         return Ok(None);
     };
     markers.module(reference.context_id(), &root, &module);
@@ -315,6 +345,17 @@ fn start_test(
         }
         Err(error) => Err(error.into()),
     }
+}
+
+fn workspace_package(
+    context: &Context,
+    path: &str,
+) -> Result<Option<(String, String, String)>, FunctionError> {
+    let reference = context.workspace_context().ok_or_else(invalid)?;
+    let folders = context.host().workspace().get_folders(reference)?;
+    Ok(folders["folders"][0]["path"]
+        .as_str()
+        .and_then(|workspace| package(Path::new(workspace), path)))
 }
 
 /// The instance root, module path and package import path of the Go file at

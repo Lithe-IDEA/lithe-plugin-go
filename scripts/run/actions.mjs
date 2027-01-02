@@ -19,10 +19,14 @@ const stage = join(repository, '.artifacts/run');
 mkdirSync(stage, {recursive: true});
 const root = mkdtempSync(join(stage, 'project with spaces 中文 '));
 const reference = {contextID: 'run-test', generation: 1};
+const initialize = {capabilities: {experimental: {litheFunctions: {versions: [0]}, litheLogging: {versions: [0]}}}};
 const context = {...reference, authority: {kind: 'local'}, folders: [{rootID: 'root', path: root}]};
 const results = [];
 const launches = [];
 const events = [];
+const ensure = 'lithe/host/run/ensureConfiguration';
+const configurations = [];
+let refuseConfiguration = false;
 let snapshot, saveFailure = false, operation = 0;
 // Whether the fake host admits native test runs; off, it answers notFound like a
 // host without a Go instance for the file, and the click falls back to Run.
@@ -42,40 +46,142 @@ write('cmd/hello/helper.go', 'package main\nfunc message() string { return "MAIN
 write(testRelative, testSource);
 write('go.mod', 'module example.com/run-actions\ngo 1.23\n');
 const digestBefore = createHash('sha256').update(readFileSync(backend)).digest('hex');
-const client = new Client(backend, [], {cwd: repository, windowsHide: true, notifications(method, params) {
-  if (method === 'lithe/log' && params.code === 'go.modules.marksUnavailable') missingMarks(params);
-}, hostRequests: {
-  'lithe/host/getCapabilities': () => ({services: {
-    editor: {methods: ['lithe/host/editor/registerActions'], options: {actionIcons: ['run', 'run-all', 'test', 'test-passed', 'test-failed', 'test-skipped']}},
-    run: {methods: ['lithe/host/run/start']}, tests: {methods: ['lithe/host/tests/start', 'lithe/host/tests/results']},
-    workspace: {methods: ['lithe/host/workspace/listContexts', 'lithe/host/workspace/getFolders']},
-  }}),
-  'lithe/host/workspace/getFolders': () => ({folders: context.folders}),
-  'lithe/host/tests/start': params => {
-    if(!nativeTests)throw Object.assign(Error('no Go instance'),{rpcCode:-32004,data:{code:'plugin.host.notFound'}});
-    events.push('tests');testStarts.push(params);return {runID:`tests-${testStarts.length}`};
-  },
-  'lithe/host/tests/results': params => resultPages[(params.offset??0)] ?? {tests: []},
-  'lithe/host/workspace/listContexts': () => ({contexts: [context]}),
-  'lithe/host/workspace/getContext': () => context,
-  'lithe/host/editor/registerActions': params => {registered(params);return {subscriptionID: `actions-${++operation}`};},
-  'lithe/host/subscriptions/dispose': () => ({}),
-  'lithe/host/documents/getSnapshot': () => snapshot,
-  'lithe/host/documents/list': () => ({documents: [snapshot.document]}),
-  'lithe/host/documents/save': () => {events.push('save');if(saveFailure)throw Error('test save refused');write(snapshot.document.path,snapshot.text);return {document:snapshot.document};},
-  'lithe/host/run/start': params => {events.push('start');launches.push(params);return {runID:`run-${launches.length}`};},
-}});
-function invoke(functionID, params) {
-  return client.request('lithe/function/invoke', {context: reference, operationID: `run-${++operation}`, functionID, params}, 15000);
+function createClient(runMethods) {
+  return new Client(backend, [], {cwd: repository, windowsHide: true, notifications(method, params) {
+    if (method === 'lithe/log' && params.code === 'go.modules.marksUnavailable') missingMarks(params);
+  }, hostRequests: {
+    'lithe/host/getCapabilities': () => ({services: {
+      editor: {methods: ['lithe/host/editor/registerActions'], options: {actionIcons: ['run', 'run-all', 'test', 'test-passed', 'test-failed', 'test-skipped']}},
+      run: {methods: runMethods}, tests: {methods: ['lithe/host/tests/start', 'lithe/host/tests/results']},
+      workspace: {methods: ['lithe/host/workspace/listContexts', 'lithe/host/workspace/getFolders']},
+    }}),
+    'lithe/host/workspace/getFolders': () => ({folders: context.folders}),
+    'lithe/host/tests/start': params => {
+      if(!nativeTests)throw Object.assign(Error('no Go instance'),{rpcCode:-32004,data:{code:'plugin.host.notFound'}});
+      events.push('tests');testStarts.push(params);return {runID:`tests-${testStarts.length}`};
+    },
+    'lithe/host/tests/results': params => resultPages[(params.offset??0)] ?? {tests: []},
+    'lithe/host/workspace/listContexts': () => ({contexts: [context]}),
+    'lithe/host/workspace/getContext': () => context,
+    'lithe/host/editor/registerActions': params => {registered(params);return {subscriptionID: `actions-${++operation}`};},
+    'lithe/host/subscriptions/dispose': () => ({}),
+    'lithe/host/documents/getSnapshot': () => snapshot,
+    'lithe/host/documents/list': () => ({documents: [snapshot.document]}),
+    'lithe/host/documents/save': () => {events.push('save');if(saveFailure)throw Error('test save refused');write(snapshot.document.path,snapshot.text);return {document:snapshot.document};},
+    'lithe/host/run/start': params => {events.push('start');launches.push(params);return {runID:`run-${launches.length}`};},
+    [ensure]: params => {
+      events.push('ensure');
+      if (refuseConfiguration) throw Object.assign(Error('configuration changed'), {rpcCode: -32004, data: {code: 'plugin.host.diskChanged'}});
+      configurations.push(params);
+      return {configurationID: 'user:main', created: true};
+    },
+  }});
+}
+const client = createClient(['lithe/host/run/start', ensure]);
+function invoke(functionID, params, connection=client) {
+  return connection.request('lithe/function/invoke', {context: reference, operationID: `run-${++operation}`, functionID, params}, 15000);
 }
 function setDocument(path, text, version=1) {snapshot={document:{documentID:'document',version,path},text};}
-function click(action, version=snapshot.document.version) {return invoke(`${language}.runAction`,{documentID:'document',expectedVersion:version,actionID:action.id,data:action.invoke.params});}
+function click(action, version=snapshot.document.version, connection=client) {
+  return invoke(`${language}.runAction`, {
+    documentID: 'document', expectedVersion: version, actionID: action.id, data: action.invoke.params,
+  }, connection);
+}
 async function check(name, test) {const started=performance.now();await test();results.push({name,milliseconds:Math.round(performance.now()-started)});console.log(`PASS ${name}`);}
 function execute(plan) {
   assert.equal(plan.process.executable.kind,'tool');
   const command = process.env.GO ?? 'go';
   const run=spawnSync(command,plan.process.arguments,{cwd:join(root,plan.process.workingDirectory),env:{...process.env,...plan.process.environment},encoding:'utf8',timeout:60000,maxBuffer:4*1024*1024,windowsHide:true});
   assert.ifError(run.error);assert.equal(run.status,0,run.stdout+run.stderr);return run.stdout+run.stderr;
+}
+async function checkMainConfigurations(main) {
+  await check('a main action saves and starts one editable configuration for its package', async () => {
+    events.length = 0;
+    await click(main);
+    assert.deepEqual(events, ['save', 'ensure']);
+    assert.deepEqual(configurations.at(-1), {
+      context: reference, buildSystemID: 'go', type: 'build', name: 'cmd/hello', cwd: 'cmd/hello',
+      values: {runKind: 'directory', directory: 'cmd/hello'}, matchFields: ['runKind', 'directory'],
+      select: true, start: 'run',
+    });
+    setDocument(relative, source, 2);
+    await invoke('go.rerun', main.invoke.params);
+    assert.deepEqual(events, ['save', 'ensure', 'save', 'ensure']);
+    assert.deepEqual(configurations.at(-1), configurations.at(-2));
+  });
+  await check('an obsolete main action never creates a configuration', async () => {
+    events.length = 0;
+    await assert.rejects(click(main, 1));
+    setDocument(relative, 'package main\n', 3);
+    await assert.rejects(click(main));
+    assert.deepEqual(events, []);
+    setDocument(relative, source, 4);
+  });
+  await check('a refused configuration or failed save never starts an unconfigured process', async () => {
+    events.length = 0;
+    refuseConfiguration = true;
+    try { await assert.rejects(click(main)); } finally { refuseConfiguration = false; }
+    assert.deepEqual(events, ['save', 'ensure']);
+    events.length = 0;
+    saveFailure = true;
+    try { await assert.rejects(click(main)); } finally { saveFailure = false; }
+    assert.deepEqual(events, ['save']);
+  });
+  await check('same-named packages in nested modules and a workspace root remain distinct', async () => {
+    write('服务 B/go.mod', 'module example.com/other\ngo 1.23\n');
+    for (const [path, cwd, name] of [
+      ['服务 B/cmd/hello/main.go', '服务 B/cmd/hello', '服务 B/cmd/hello'],
+      ['main.go', '.', 'example.com/run-actions'],
+    ]) {
+      setDocument(path, 'package main\nfunc main() {}\n');
+      const action = (await invoke('go.collectActions', snapshot)).actions.find(item => item.icon === 'run');
+      events.length = 0;
+      await click(action);
+      assert.deepEqual(events, ['save', 'ensure']);
+      const config = configurations.at(-1);
+      assert.equal(config.cwd, cwd);
+      assert.equal(config.name, name);
+      assert.deepEqual(config.values, {runKind: 'directory', directory: cwd});
+    }
+  });
+  await check('only the display name is shortened for deep Unicode package paths', async () => {
+    const directory = `${'项'.repeat(43)}/${'目'.repeat(45)}/api`;
+    setDocument(`${directory}/main.go`, 'package main\nfunc main() {}\n');
+    const action = (await invoke('go.collectActions', snapshot)).actions.find(item => item.icon === 'run');
+    await click(action);
+    const config = configurations.at(-1);
+    assert.equal(config.cwd, directory);
+    assert.equal(config.values.directory, directory);
+    assert.ok(Buffer.byteLength(config.name) <= 256);
+    assert.ok(directory.endsWith(config.name) && config.name.endsWith('/api'));
+  });
+  setDocument(relative, source);
+  await check('a host without ensureConfiguration runs the complete package directly', async () => {
+    const legacy = createClient(['lithe/host/run/start']);
+    try {
+      await legacy.request('initialize', initialize, 10000);
+      legacy.notify('initialized', {});
+      events.length = 0;
+      await click(main, snapshot.document.version, legacy);
+      assert.deepEqual(events, ['save', 'start']);
+      assert.match(execute(launches.at(-1)), /MAIN_OK/);
+    } finally {
+      try { await legacy.request('shutdown', null, 5000); legacy.notify('exit'); } catch {}
+      await legacy.close();
+    }
+  });
+  await check('a package outside any module keeps its direct run', async () => {
+    const mod = readFileSync(join(root, 'go.mod'));
+    rmSync(join(root, 'go.mod'));
+    events.length = 0;
+    try {
+      await click(main);
+      assert.deepEqual(events, ['save', 'start']);
+      assert.match(execute(launches.at(-1)), /MAIN_OK/);
+    } finally {
+      write('go.mod', mod);
+    }
+  });
 }
 /** The same binary as the Go build provider: real go test -json in the module. */
 async function providerChecks() {
@@ -141,9 +247,7 @@ async function checkModuleReadiness() {
   });
   let timer;
   try {
-    await probe.request('initialize', {capabilities: {experimental: {
-      litheFunctions: {versions: [0]}, litheLogging: {versions: [0]},
-    }}}, 10000);
+    await probe.request('initialize', initialize, 10000);
     // No initialized or workspace notification: the first query belongs to ready.
     const deadline = new Promise((_, reject) => {
       timer = setTimeout(() => reject(Error('No module sync result')), 10000);
@@ -165,7 +269,7 @@ async function checkModuleReadiness() {
 
 try {
   await check('module discovery reports one failed query and recovers on a context change', checkModuleReadiness);
-  await client.request('initialize',{capabilities:{experimental:{litheFunctions:{versions:[0]},litheLogging:{versions:[0]}}}},10000);
+  await client.request('initialize', initialize, 10000);
   client.notify('initialized',{});
   let timer;
   try {
@@ -179,7 +283,7 @@ try {
   setDocument(relative,source);
   const main = (await invoke(`${language}.collectActions`,snapshot)).actions.find(action=>action.icon==='run');
   assert.ok(main,'main action');
-  await check('current file runs its complete package',async()=>{events.length=0;await click(main);assert.deepEqual(events,['save','start']);assert.match(execute(launches.at(-1)),/MAIN_OK/);});
+  await checkMainConfigurations(main);
   setDocument(testRelative,testSource);
   const actions=(await invoke(`${language}.collectActions`,snapshot)).actions;
   const selected=actions.find(action=>action.title==='TestSelected');
